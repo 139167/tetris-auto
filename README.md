@@ -1,4 +1,5 @@
-NEW NOTE: CURRENTLY FIXING-reliability issues with BLITZ, trying to enable solving for Garbage lines in Quick Play.
+NEW NOTE: CURRENTLY FIXING-reliability issues with BLITZ, ~~trying to enable solving for Garbage lines in Quick Play.~~
+MILESTONE: SUCCESSFUL creation of MULTIPLAYER MOD!
 # tetris-auto
 
 A vision-driven bot that plays web **Tetris** clients, solo and endlessly. It
