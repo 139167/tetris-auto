@@ -1,3 +1,4 @@
+NEW NOTE: CURRENTLY FIXING-reliability issues with BLITZ, trying to enable solving for Garbage lines in Quick Play.
 # tetris-auto
 
 A vision-driven bot that plays web **Tetris** clients, solo and endlessly. It
