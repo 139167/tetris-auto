@@ -72,14 +72,35 @@ const footer = `
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 `;
 
-const output = `${banner}
+const bundle = `${banner}
 (function spinLabBundle(global) {
   'use strict';
 ${body}
 ${footer}`;
 
-const destination = path.join(root, 'dist', 'spin-lab-agent.js');
-fs.mkdirSync(path.dirname(destination), { recursive: true });
-fs.writeFileSync(destination, output, 'utf8');
-const bytes = Buffer.byteLength(output);
-console.log(`built ${path.relative(root, destination)} (${bytes} bytes)`);
+const userscriptHeader = `// ==UserScript==
+// @name         Spin Lab Local Research Agent
+// @namespace    https://github.com/139167/tetris-auto
+// @version      1.0.0
+// @description  Local-only mod-aware spin planner for the Spin Lab playground: T/mini/All-Spin, No Hold, Invisible, lookahead search and speed controls.
+// @author       MMiter
+// @match        http://127.0.0.1/*
+// @match        http://localhost/*
+// @run-at       document-idle
+// @grant        none
+// @noframes
+// ==/UserScript==
+
+`;
+
+const outputs = [
+  ['dist/spin-lab-agent.js', bundle],
+  ['userscript/spin-lab.user.js', `${userscriptHeader}${bundle}`],
+];
+
+for (const [relative, output] of outputs) {
+  const destination = path.join(root, relative);
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.writeFileSync(destination, output, 'utf8');
+  console.log(`built ${relative} (${Buffer.byteLength(output)} bytes)`);
+}

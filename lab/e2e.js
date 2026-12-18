@@ -135,6 +135,36 @@ async function main() {
     assert.match(modView.rulesLabel, /Invisible/);
     assert.match(modView.rulesLabel, /记忆中/);
 
+    // Load the built single-file userscript into a fresh loopback page. It must
+    // attach itself automatically, without using the page's inject button.
+    const userscriptPage = await browser.newPage({ viewport: { width: 1380, height: 980 } });
+    const userscriptErrors = [];
+    userscriptPage.on('pageerror', (error) => userscriptErrors.push(error.message));
+    userscriptPage.on('console', (message) => {
+      if (message.type() === 'error') userscriptErrors.push(message.text());
+    });
+    await userscriptPage.goto(url, { waitUntil: 'networkidle' });
+    await userscriptPage.evaluate(() => {
+      window.__spinLab.reset({ seed: 1, scenario: 'tsd' });
+    });
+    await userscriptPage.addScriptTag({
+      path: path.join(root, 'userscript', 'spin-lab.user.js'),
+    });
+    await waitFor(
+      userscriptPage,
+      () =>
+        window.__spinLabAgent &&
+        window.__spinLab.getSnapshot().stats.pieces >= 1 &&
+        window.__spinLab.getSnapshot().stats.score >= 1200,
+      15000,
+    );
+    const userscriptSnapshot = await userscriptPage.evaluate(() => window.__spinLab.getSnapshot());
+    assert.equal(userscriptSnapshot.stats.spinClears >= 1, true);
+    assert.equal(userscriptSnapshot.stats.score >= 1200, true);
+    assert.equal(await userscriptPage.locator('#inject-status').textContent(), '已注入');
+    assert.equal(userscriptErrors.length, 0, `userscript errors: ${userscriptErrors.join(' | ')}`);
+    await userscriptPage.close();
+
     assert.equal(pageErrors.length, 0, `browser errors: ${pageErrors.join(' | ')}`);
     console.log(
       JSON.stringify(
@@ -145,6 +175,12 @@ async function main() {
           firstRunTsdScore: 1200,
           normalRun: snapshot.stats,
           modRun: modView,
+          userscript: {
+            autoAttached: true,
+            firstRunScore: userscriptSnapshot.stats.score,
+            firstRunSpinClears: userscriptSnapshot.stats.spinClears,
+            pageErrors: userscriptErrors,
+          },
           targetSpeed: speedNow,
           screenshot: path.relative(root, screenshot),
           pageErrors,

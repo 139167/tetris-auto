@@ -3,8 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { describe, it } from 'node:test';
 
-function loadBundle() {
-  const code = fs.readFileSync('dist/spin-lab-agent.js', 'utf8');
+function runBundle(code, filename = 'dist/spin-lab-agent.js') {
   const sandbox = {
     console,
     performance: { now: () => Date.now() },
@@ -13,8 +12,12 @@ function loadBundle() {
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(code, sandbox, { filename: 'dist/spin-lab-agent.js' });
+  vm.runInContext(code, sandbox, { filename });
   return { sandbox, runtime: sandbox.SpinLabRuntime, code };
+}
+
+function loadBundle() {
+  return runBundle(fs.readFileSync('dist/spin-lab-agent.js', 'utf8'));
 }
 
 describe('spin lab injectable bundle', () => {
@@ -55,5 +58,31 @@ describe('spin lab injectable bundle', () => {
       assert.equal(code.includes(forbidden), false, `unexpected ${forbidden}`);
     }
     assert.equal(code.includes('tetr.io'), false);
+  });
+
+  it('ships the same self-contained runtime as a Tampermonkey-compatible userscript', () => {
+    const userscript = fs.readFileSync('userscript/spin-lab.user.js', 'utf8');
+    const bundle = fs.readFileSync('dist/spin-lab-agent.js', 'utf8');
+    assert.match(userscript, /^\/\/ ==UserScript==/);
+    assert.match(userscript, /^\/\/ @name\s+Spin Lab Local Research Agent$/m);
+    assert.match(userscript, /^\/\/ @run-at\s+document-idle$/m);
+    assert.match(userscript, /^\/\/ @grant\s+none$/m);
+    assert.equal(userscript.endsWith(bundle), true, 'userscript body should match the classic bundle');
+
+    const { runtime } = runBundle(userscript, 'userscript/spin-lab.user.js');
+    assert.equal(runtime.localOnly, true);
+    assert.equal(typeof runtime.attachSpinLabAgent, 'function');
+    for (const forbidden of ['XMLHttpRequest', 'WebSocket', 'readPixels', 'KeyboardEvent', 'fetch(']) {
+      assert.equal(userscript.includes(forbidden), false, `unexpected ${forbidden}`);
+    }
+    assert.equal(userscript.includes('tetr.io'), false);
+  });
+
+  it('matches only loopback origins in userscript metadata', () => {
+    const userscript = fs.readFileSync('userscript/spin-lab.user.js', 'utf8');
+    const matches = [...userscript.matchAll(/^\/\/ @match\s+(\S+)$/gm)].map((match) => match[1]);
+    assert.deepEqual(matches, ['http://127.0.0.1/*', 'http://localhost/*']);
+    assert.equal(matches.some((pattern) => pattern.includes('https://')), false);
+    assert.equal(matches.some((pattern) => pattern.includes('tetr.io')), false);
   });
 });
