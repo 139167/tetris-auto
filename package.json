@@ -16,6 +16,11 @@
     "mock": "node src/index.js play --target mock --games 3",
     "selfcheck": "node src/index.js selfcheck",
     "e2e": "node scripts/e2e.js",
+    "lab": "node lab/server.js",
+    "lab:build": "node scripts/build-spin-lab.mjs",
+    "lab:sim": "node lab/sim.js",
+    "lab:train": "node lab/train.js --trials 6 --games 1 --pieces 150 --depth 2 --seed 4242",
+    "lab:e2e": "node lab/e2e.js",
     "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {

@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Spin Lab · 本地俄罗斯方块刷分研究台</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #080b11;
+        --panel: #10151f;
+        --panel-2: #131a26;
+        --line: #253044;
+        --text: #e9eef8;
+        --muted: #8d99ad;
+        --accent: #61d7ff;
+        --accent-2: #bd8cff;
+        --good: #62df9b;
+        --bad: #ff7d8d;
+        --warn: #ffd166;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); }
+      body {
+        font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        background:
+          radial-gradient(circle at 18% 0%, rgba(70, 153, 255, 0.12), transparent 34rem),
+          radial-gradient(circle at 88% 12%, rgba(168, 102, 255, 0.1), transparent 30rem),
+          linear-gradient(180deg, #0a0e16, #070a10);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px;
+        padding: 16px 24px;
+        border-bottom: 1px solid var(--line);
+        background: rgba(8, 11, 17, 0.82);
+        backdrop-filter: blur(14px);
+        position: sticky;
+        top: 0;
+        z-index: 10;
+      }
+      .brand { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+      .brand h1 {
+        margin: 0;
+        font-size: 15px;
+        letter-spacing: 0.16em;
+        color: var(--accent);
+        white-space: nowrap;
+      }
+      .brand span { color: var(--muted); font-size: 11px; white-space: nowrap; }
+      .local-badge {
+        border: 1px solid rgba(98, 223, 155, 0.35);
+        background: rgba(98, 223, 155, 0.08);
+        color: var(--good);
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 300px minmax(300px, 420px) minmax(300px, 1fr);
+        gap: 18px;
+        max-width: 1440px;
+        margin: 0 auto;
+        padding: 20px 24px 36px;
+        align-items: start;
+      }
+      .column { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+      .board-column { align-items: center; }
+      .card {
+        width: 100%;
+        background: linear-gradient(180deg, rgba(19, 26, 38, 0.96), rgba(14, 19, 29, 0.96));
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 13px 14px;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18);
+      }
+      .card h2 {
+        margin: 0 0 10px;
+        font-size: 10px;
+        letter-spacing: 0.16em;
+        color: var(--muted);
+        font-weight: 700;
+        text-transform: uppercase;
+      }
+      .board-frame {
+        position: relative;
+        padding: 10px;
+        border-radius: 14px;
+        background: linear-gradient(145deg, #25324a, #101622 45%, #283752);
+        box-shadow: 0 24px 70px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+      }
+      canvas#board {
+        display: block;
+        width: 300px;
+        height: 600px;
+        border-radius: 5px;
+        background: #0c1018;
+      }
+      .board-under {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 10px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .status[data-tone="good"] { color: var(--good); }
+      .status[data-tone="bad"] { color: var(--bad); }
+      .status[data-tone="idle"] { color: var(--warn); }
+      .score-hero {
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 10px;
+      }
+      .score-hero .label { color: var(--muted); font-size: 10px; letter-spacing: 0.13em; }
+      .score-hero strong {
+        display: block;
+        font-size: 31px;
+        line-height: 1.08;
+        letter-spacing: -0.04em;
+        color: #fff;
+        font-variant-numeric: tabular-nums;
+      }
+      .score-meta { text-align: right; color: var(--muted); font-size: 11px; }
+      .score-meta b { color: var(--accent); font-size: 14px; display: block; }
+      .metric-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .metric {
+        padding: 8px 9px;
+        border: 1px solid rgba(73, 91, 122, 0.35);
+        border-radius: 8px;
+        background: rgba(7, 10, 16, 0.35);
+        min-width: 0;
+      }
+      .metric > span { display: block; color: var(--muted); font-size: 10px; }
+      .metric b {
+        display: block;
+        margin-top: 1px;
+        color: #f6f8fc;
+        font-size: 14px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .plan-box {
+        border-left: 2px solid var(--accent);
+        padding-left: 10px;
+      }
+      .plan-main { color: #fff; font-size: 13px; min-height: 20px; }
+      .plan-sub { color: var(--muted); font-size: 11px; margin-top: 3px; }
+      .control-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      button, select, input[type="number"] {
+        font: inherit;
+        color: var(--text);
+        background: #172033;
+        border: 1px solid #34435f;
+        border-radius: 7px;
+        padding: 7px 10px;
+      }
+      button { cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.1s; }
+      button:hover:not(:disabled) { background: #202d45; border-color: #50698f; }
+      button:active:not(:disabled) { transform: translateY(1px); }
+      button:disabled { opacity: 0.4; cursor: default; }
+      button.primary, button.active {
+        color: #071017;
+        background: linear-gradient(180deg, #8be8ff, #4fc4eb);
+        border-color: #88e9ff;
+        font-weight: 700;
+      }
+      button.ghost { background: transparent; }
+      label.field { display: grid; gap: 4px; color: var(--muted); font-size: 10px; flex: 1; min-width: 95px; }
+      label.field select, label.field input { width: 100%; color: var(--text); }
+      input[type="range"] { width: 100%; accent-color: var(--accent); }
+      .speed-line { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin: 8px 0 2px; }
+      .speed-line b { color: #fff; }
+      .next-row { display: flex; gap: 6px; flex-wrap: wrap; }
+      .next-piece, #hold {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 31px;
+        height: 31px;
+        border-radius: 6px;
+        color: #071017;
+        font-weight: 800;
+        background: var(--piece);
+        border: 1px solid color-mix(in srgb, var(--piece), white 28%);
+      }
+      .hold-line { display: flex; align-items: center; gap: 10px; margin-top: 10px; color: var(--muted); }
+      #hold { width: 36px; height: 36px; background: color-mix(in srgb, var(--piece), transparent 72%); color: var(--piece); border-color: color-mix(in srgb, var(--piece), transparent 45%); }
+      #clear-feed { display: grid; gap: 5px; min-height: 20px; }
+      .feed-row {
+        border: 1px solid rgba(97, 215, 255, 0.16);
+        background: rgba(97, 215, 255, 0.045);
+        border-radius: 6px;
+        padding: 5px 8px;
+        color: #c9d6ea;
+        font-size: 11px;
+      }
+      .feed-row.b2b { border-color: rgba(189, 140, 255, 0.35); color: #dcc8ff; background: rgba(189, 140, 255, 0.07); }
+      .muted { color: var(--muted); }
+      .hint { margin: 7px 0 0; color: var(--muted); font-size: 10px; }
+      .driver-line { display: flex; justify-content: space-between; gap: 8px; }
+      .driver-line b { color: var(--accent-2); }
+      .driver-detail { color: var(--muted); font-size: 11px; margin-top: 4px; min-height: 17px; }
+      #agent-controls:empty::after { content: "尚未注入。点击下方按钮加载 dist/spin-lab-agent.js。"; color: var(--muted); font-size: 11px; }
+      .agent-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+      .agent-grid label { color: var(--muted); font-size: 10px; display: grid; gap: 4px; }
+      .agent-grid select, .agent-grid input[type="number"] { width: 100%; }
+      .agent-check { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; margin: 6px 0; }
+      .agent-check input { accent-color: var(--accent-2); }
+      .brand-mark { color: var(--accent-2); }
+      @media (max-width: 1100px) {
+        main { grid-template-columns: 300px minmax(300px, 1fr); }
+        .right-column { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+      @media (max-width: 760px) {
+        header { align-items: flex-start; padding: 12px 14px; }
+        .brand span { display: none; }
+        main { grid-template-columns: 1fr; padding: 14px; }
+        .board-column { order: -1; }
+        canvas#board { width: min(300px, calc(100vw - 70px)); height: auto; aspect-ratio: 1 / 2; }
+        .right-column { grid-template-columns: 1fr; display: flex; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <h1><span class="brand-mark">◆</span> SPIN LAB</h1>
+        <span>本地俄罗斯方块 · spin 搭建与刷分研究台</span>
+      </div>
+      <div class="local-badge">127.0.0.1 only · 不连接线上游戏</div>
+    </header>
+
+    <main>
+      <section class="column">
+        <div class="card">
+          <h2>实验台</h2>
+          <div class="control-row">
+            <button id="play" class="primary">运行</button>
+            <button id="step">单步</button>
+            <button id="reset" class="ghost">重置</button>
+          </div>
+          <div class="speed-line"><span>目标速度 <b id="speed-label">8</b> 块/秒</span><span>实际 <b id="actual-speed">0.0</b> 块/秒</span></div>
+          <input id="speed" type="range" min="0.5" max="30" step="0.5" value="8" aria-label="pieces per second" />
+          <div class="control-row" style="margin-top: 10px">
+            <label class="field">场景
+              <select id="scenario"></select>
+            </label>
+            <label class="field">随机种子
+              <input id="seed" type="number" value="2026" min="1" step="1" />
+            </label>
+          </div>
+          <p class="hint">同一场景 + 同一种子 = 同一 7-bag 序列。速度只决定等待时间，不改变决策。</p>
+        </div>
+
+        <div class="card">
+          <h2>本地 Agent</h2>
+          <div class="driver-line"><span>driver</span><b id="driver-name">未注入</b></div>
+          <div class="driver-detail" id="driver-detail">尚未注入本地 agent</div>
+          <div id="agent-controls"></div>
+          <div class="control-row" style="margin-top: 10px">
+            <button id="load-agent" class="primary">注入本地 JS</button>
+            <span class="muted">状态：<b id="inject-status">未注入</b></span>
+          </div>
+          <p class="hint">按钮只会加载同源文件 <code>/dist/spin-lab-agent.js</code>；该文件会在非 localhost 页面自行拒绝运行。</p>
+        </div>
+      </section>
+
+      <section class="column board-column">
+        <div class="board-frame">
+          <canvas id="board" width="300" height="600"></canvas>
+        </div>
+        <div class="board-under">
+          <span id="status" class="status" data-tone="idle">正在初始化</span>
+          <span id="rules-label">standard</span>
+          <span>规划耗时 <b id="plan-ms">0.0 ms</b></span>
+        </div>
+      </section>
+
+      <section class="column right-column">
+        <div class="card">
+          <h2>分数</h2>
+          <div class="score-hero">
+            <div><span class="label">SCORE</span><strong id="score">0</strong></div>
+            <div class="score-meta">ATTACK<b id="attack">0</b></div>
+          </div>
+          <div class="metric-grid">
+            <div class="metric"><span>消行</span><b id="lines">0</b></div>
+            <div class="metric"><span>方块</span><b id="pieces">0</b></div>
+            <div class="metric"><span>Spin / 消行 / Mini</span><b><span id="spins">0</span> / <span id="spin-clears">0</span> / <span id="mini-spins">0</span></b></div>
+            <div class="metric"><span>Perfect Clear</span><b id="perfect-clears">0</b></div>
+            <div class="metric"><span>Combo / 最大</span><b><span id="combo">0</span> / <span id="max-combo">0</span></b></div>
+            <div class="metric"><span>B2B / 最大</span><b><span id="b2b">0</span> / <span id="max-b2b">0</span></b></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>决策</h2>
+          <div class="plan-box">
+            <div class="plan-main" id="decision">—</div>
+            <div class="plan-sub" id="decision-sub">等待第一步</div>
+          </div>
+          <div class="metric-grid" style="margin-top: 10px">
+            <div class="metric"><span>高度 / 洞</span><b id="stack">0 / 0</b></div>
+            <div class="metric"><span>分 / 块</span><b id="spp">0.0</b></div>
+            <div class="metric"><span>行 / 块</span><b id="lpp">0.00</b></div>
+            <div class="metric"><span>最近结果</span><b><span id="clear-feed"></span></b></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Next / Hold</h2>
+          <div class="next-row" id="next"></div>
+          <div class="hold-line"><span>HOLD</span><span id="hold">—</span></div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
