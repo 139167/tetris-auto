@@ -1,0 +1,150 @@
+# Spin Lab：本地 spin 搭建与刷分研究台
+
+这是一个只在本机运行的俄罗斯方块研究环境。它把规则、搜索、训练和浏览器交互拆开，方便观察“机器人怎样主动留出槽位，再用 spin 兑现”，以及不同参数对分数、spin 频率和生存率的影响。
+
+它不读取远程游戏画布、不合成键盘事件、不连接 tetr.io 或任何在线服务。[`dist/spin-lab-agent.js`](../dist/spin-lab-agent.js) 也会在非 `localhost` / `127.0.0.1` 页面直接拒绝挂载。
+
+## 一分钟启动
+
+```bash
+node scripts/build-spin-lab.mjs
+LAB_NO_OPEN=1 node lab/server.js --port 7810
+```
+
+然后用自己选择的现代浏览器打开 `http://127.0.0.1:7810`，点击“注入本地 JS”。页面加载的就是单文件产物 [`dist/spin-lab-agent.js`](../dist/spin-lab-agent.js)。
+
+页面里可以操作：
+
+- 场景：空棋盘、T-Spin Double、独立 T-Spin Mini、S 形奇巧 All-Spin、Combo 井、崎岖残局。
+- 速度：0.5–30 块/秒。它是目标间隔；实际速度还受当前机器上的搜索耗时限制。
+- 策略：平衡、刷分、生存、All-Mini+、All-Spin、奇形 Spin。
+- Mods：No Hold 与 Invisible；Invisible 下每 5 秒显形约 0.5 秒，垃圾块始终可见。
+- 前瞻：1–3 块。depth 2 是默认值，本地通常约 35–60 ms/块；depth 3 更适合低速观察。
+- 重放：同一场景与随机种子产生同一 7-bag 序列，速度和暂停不会改变决策。
+
+## 规则模型
+
+[`engine.js`](engine.js) 实现实验需要的现代俄罗斯方块规则：
+
+- 10×20 可见棋盘、标准七种方块、7-bag 随机袋。
+- SRS+ 旋转与踢墙；放置枚举是在 `(rotation, x, y)` 上做 BFS，所以只有旋转才能进入的屋檐槽位也会出现。
+- T-spin 使用三转角规则；前缘两角不齐时记为 T-spin mini，使用第四踢墙位时记为完整 T-spin。
+- Spin 判定可明确选择 `standard`、`all-mini`、`all-mini-plus`、`all-spin`：非 T 方块以旋转为最后一次移动并且四个方向都动不了时，在 All-Mini 系列中记作 `all-spin-mini`，在 All-Spin 中记作完整 `all-spin`；T 的三转角判定独立保留。
+- No Hold：合法性枚举、换牌和搜索树都不会生成任何 Hold 动作或 Hold 分支。
+- Invisible：规则层同时提供 `visualBoard` 与规划用 `board`。前者在不可见阶段隐藏 1–7 号普通块而保留 8 号垃圾块；后者是模拟器持续维护的完美盘面记忆，所以决策不会因画面暂时消失而丢状态。
+- Guideline 风格得分：Single/Double/Triple/Tetris、T-spin、mini、All-Spin、Combo、B2B ×1.5、Perfect Clear。
+- 另有一套 TETR.IO 多人 attack 的近似计算，便于观察 combo 乘数与 B2B 对攻击值的影响；它不是完整在线模式模拟器，结果不用于线上对局。
+
+实验台省略了重力、锁延迟、40 行隐藏缓冲、垃圾行和在线匹配。搜索器直接规划合法硬降，因此这些因素对本地策略比较没有影响，但迁移到完整游戏模拟时应重新加入。
+
+## 搜索与 spin 搭建
+
+[`planner.js`](planner.js) 是确定性的束搜索，不依赖随机数。它联合优化三类信号：
+
+1. 本次落子的即时分数、attack、Combo 与 B2B。
+2. El-Tetris 风格的表面质量：高度、洞、行/列切换、井、起伏与总高度。
+3. 通用 spin 槽位特征：T 形槽会用屋檐、支撑和封角识别；开启 All-Mini / All-Spin 时，还会枚举 I/J/L/O/S/Z 的每种旋转，寻找“填满后四向全被挡住”的封闭空腔。对有意屋檐造成的“洞”会给予部分补偿，否则纯生存权重会把所有 spin 构造都当成错误。
+
+Hold 是真正参与前瞻的动作：首回合可以把当前块放进 Hold 槽，之后可比较“打当前块”和“换 Hold 块”的两条分支。No Hold 会在候选生成前直接关闭这些分支。`chooseMove()` 返回的 `expected` 会列出规划器预估的消行、spin 类型、分数、B2B、规则、节点数和搜索深度。
+
+## 无头实验
+
+跑一局：
+
+```bash
+node lab/sim.js --pieces 1000 --seed 7 --profile balanced --depth 2
+```
+
+比较固定种子批次：
+
+```bash
+node lab/sim.js --batch 5 --pieces 500 --seed 100 --profile score --depth 2
+node lab/sim.js --batch 5 --pieces 500 --seed 100 --profile balanced --depth 1
+node lab/sim.js --batch 3 --pieces 200 --seed 100 --profile weird --spin-rule all-spin --no-hold --invisible
+```
+
+载入训练权重：
+
+```bash
+node lab/sim.js --pieces 1000 --seed 7 --weights lab/trained-weights.json
+```
+
+输出包括：总分、分/块、行/块、spin 总数、消行 spin、T-spin、Mini、Perfect Clear、最大 Combo/B2B、峰值高度、洞和平均规划耗时。`--profile allmini/allspin/weird` 会在没有显式 `--spin-rule` 时带上该策略的默认判定；`--no-hold`、`--invisible` 可做正交组合。
+
+## 小型参数训练
+
+[`train.js`](train.js) 是确定性的黑盒参数搜索：同一批种子上评估多组权重，优先淘汰 top-out，再比较总分、spin 频率和消行 spin 比例；胜出者会在另一批种子上重新验证。它不是神经网络。
+
+```bash
+node lab/train.js \
+  --trials 8 --games 2 --pieces 500 --depth 2 \
+  --seed 2026 --out lab/trained-weights.json
+```
+
+仓库内 [`trained-weights.json`](trained-weights.json) 是一次 6 组候选、每组 150 块的小型训练结果。独立验证批次 2 局平均为：0 次 top-out、11625 分、10 次 spin、5.5 次消行 spin、17 点 attack。样本量很小，它的作用是提供可复现实验记录，不是声称全局最优。
+
+## 浏览器端文件与 API
+
+[`dist/spin-lab-agent.js`](../dist/spin-lab-agent.js) 是构建后的经典脚本（不是远程脚本），也可以直接在本地实验页的开发者工具里执行。它包含规则引擎、规划器和控制面板，不含网络请求或输入合成代码。
+
+页面暴露 `window.__spinLab`：
+
+```js
+__spinLab.getObservation(); // 当前棋盘、队列、Hold、Combo/B2B
+__spinLab.getSnapshot();    // 上述内容 + 统计 + 速度 + 运行状态
+__spinLab.setSpeed(8);      // 目标块/秒
+__spinLab.setRunning(true); // 开始/暂停
+__spinLab.step();           // 用已注册 driver 走一步
+__spinLab.reset({
+  seed: 77,
+  scenario: 'sspin',
+  rules: { spinRule: 'all-spin', noHold: true, invisible: true },
+});
+```
+
+注入成功后会多出 `window.__spinLabAgent`：
+
+```js
+__spinLabAgent.setProfile('score');
+__spinLabAgent.setDepth(1);
+__spinLabAgent.setRule('all-spin');
+__spinLabAgent.setNoHold(true);
+__spinLabAgent.setInvisible(true);
+__spinLabAgent.state;
+```
+
+## 自动验证
+
+规则、搜索器和构建产物的 Node 测试：
+
+```bash
+node --test test/lab-*.test.js
+npm test
+```
+
+本地 Chromium 端到端测试：
+
+```bash
+# 首次可在临时目录安装 Playwright 自带的 Chromium（不会使用 Edge）
+PLAYWRIGHT_BROWSERS_PATH=/private/tmp/spin-lab-playwright \
+  node node_modules/playwright-core/cli.js install chromium
+
+npm run lab:e2e
+```
+
+如果浏览器没有装在 Playwright 的默认缓存里，可用 `PLAYWRIGHT_BROWSERS_PATH` 指向独立缓存；本次开发使用 `/private/tmp/spin-lab-playwright`，脚本会自动识别它。
+
+测试只访问 `http://127.0.0.1`，使用 Playwright Chromium，不启动 Microsoft Edge。它会确认：
+
+- 注入前 `__spinLabAgent` 不存在；
+- 注入后 TSD 场景第一步拿到完整 T-spin Double；
+- 更换种子后能持续运行、得分和消行；
+- 运行时把目标速度改为 20 块/秒；
+- 在 S 槽、All-Spin、No Hold、Invisible 组合下选到奇形 spin；断言 Hold 禁用、可见盘面隐藏而记忆盘面仍完整；
+- 页面无脚本错误；截图保存到 [`screenshots/browser-e2e.png`](screenshots/browser-e2e.png)。
+
+## 机制资料与边界
+
+规则设计参考了 [TETR.IO 的社区机制整理](https://tetris.wiki/TETR.IO)：SRS+、All-Mini、All-Mini+、All-Spin、No Hold、Invisible、Multiplier combo、B2B Charging/Charging Surge，以及 T-spin/All-Spin 的区分。指导原则参考了 [Tetris Guideline](https://tetris.wiki/Guideline) 对 3-corner T-Spin、T-Spin Mini、SRS、Hold 与 7-bag 的定义。社区资料与本地规则表可能随版本变化；本实验台的计分与 attack 常量都明确写在 `lab/engine.js` 中，便于复核和修改。
+
+这个项目的用途是离线研究规则、搜索与评分函数。不要把它改接成针对真人的在线自动对局；真实线上游戏的自动落子通常违反服务条款，也会破坏其他玩家对局的公平性。

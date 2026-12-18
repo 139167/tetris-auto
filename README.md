@@ -7,6 +7,14 @@ reads the playfield straight out of the page's WebGL canvas, plans a placement
 with a reachability search over the real rotation system, and plays it with
 synthetic key events — including T-spins and hold.
 
+> **Local spin research lab:** [`lab/README.md`](lab/README.md) contains a
+> separate, loopback-only simulator for studying spin construction and score
+> maximisation. It ships a single injected file,
+> [`dist/spin-lab-agent.js`](dist/spin-lab-agent.js), deterministic seeds,
+> No Hold / Invisible / All-Mini / All-Spin mods, non-T spin pocket search,
+> headless benchmarks, a small weight tuner and browser end-to-end tests. It
+> does not read remote clients, synthesize game input or connect to tetr.io.
+
 ![The bot playing the bundled mock client](docs/demo.png)
 
 Two ways to run it:
