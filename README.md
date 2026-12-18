@@ -10,7 +10,9 @@ synthetic key events — including T-spins and hold.
 > **Local spin research lab:** [`lab/README.md`](lab/README.md) contains a
 > separate, loopback-only simulator for studying spin construction and score
 > maximisation. It ships a single injected file,
-> [`dist/spin-lab-agent.js`](dist/spin-lab-agent.js), deterministic seeds,
+> [`dist/spin-lab-agent.js`](dist/spin-lab-agent.js) and a Tampermonkey /
+> Violentmonkey single-file build,
+> [`userscript/spin-lab.user.js`](userscript/spin-lab.user.js), deterministic seeds,
 > No Hold / Invisible / All-Mini / All-Spin mods, non-T spin pocket search,
 > headless benchmarks, a small weight tuner and browser end-to-end tests. It
 > does not read remote clients, synthesize game input or connect to tetr.io.

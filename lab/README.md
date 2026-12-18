@@ -13,6 +13,24 @@ LAB_NO_OPEN=1 node lab/server.js --port 7810
 
 然后用自己选择的现代浏览器打开 `http://127.0.0.1:7810`，点击“注入本地 JS”。页面加载的就是单文件产物 [`dist/spin-lab-agent.js`](../dist/spin-lab-agent.js)。
 
+## 单文件 Userscript
+
+[`userscript/spin-lab.user.js`](../userscript/spin-lab.user.js) 是同一套引擎、规划器和控制面板的 Tampermonkey / Violentmonkey 单文件版本：
+
+1. 在 Tampermonkey 或 Violentmonkey 中选择“添加新脚本”，粘贴该文件内容并保存；也可以直接导入该 `.user.js` 文件。
+2. 启动本地实验台，然后打开 `http://127.0.0.1:7810`。
+3. 脚本会在 `document-idle` 自动挂载，把控制和策略选项填进左侧“本地 Agent”，并自动开始；不需要再点击页面里的“注入本地 JS”。
+
+userscript 元数据只匹配 `http://127.0.0.1/*` 与 `http://localhost/*`，运行时还会再次检查 loopback hostname。它不包含任何在线游戏站点的 `@match`。如果页面按钮和 userscript 同时存在，也只会挂载一个实例。
+
+修改 `lab/engine.js`、`lab/planner.js` 或 `lab/agent-main.js` 后运行：
+
+```bash
+node scripts/build-spin-lab.mjs
+```
+
+会同时重新生成 `dist/spin-lab-agent.js` 和 `userscript/spin-lab.user.js`，两者除 userscript 元数据头外保持相同。
+
 页面里可以操作：
 
 - 场景：空棋盘、T-Spin Double、独立 T-Spin Mini、S 形奇巧 All-Spin、Combo 井、崎岖残局。
@@ -85,7 +103,7 @@ node lab/train.js \
 
 ## 浏览器端文件与 API
 
-[`dist/spin-lab-agent.js`](../dist/spin-lab-agent.js) 是构建后的经典脚本（不是远程脚本），也可以直接在本地实验页的开发者工具里执行。它包含规则引擎、规划器和控制面板，不含网络请求或输入合成代码。
+[`dist/spin-lab-agent.js`](../dist/spin-lab-agent.js) 是构建后的经典脚本（不是远程脚本），也可以直接在本地实验页的开发者工具里执行；[`userscript/spin-lab.user.js`](../userscript/spin-lab.user.js) 是带安装元数据、可自动挂载的同一构建。它们包含规则引擎、规划器和控制面板，不含网络请求或输入合成代码。
 
 页面暴露 `window.__spinLab`：
 
@@ -138,6 +156,7 @@ npm run lab:e2e
 
 - 注入前 `__spinLabAgent` 不存在；
 - 注入后 TSD 场景第一步拿到完整 T-spin Double；
+- 在第二个本地页面单独执行 `spin-lab.user.js`，确认无需点击按钮即可自动挂载并拿到 TSD；
 - 更换种子后能持续运行、得分和消行；
 - 运行时把目标速度改为 20 块/秒；
 - 在 S 槽、All-Spin、No Hold、Invisible 组合下选到奇形 spin；断言 Hold 禁用、可见盘面隐藏而记忆盘面仍完整；
