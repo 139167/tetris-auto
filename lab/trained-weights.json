@@ -1,0 +1,49 @@
+{
+  "name": "spin-lab-tuned-4242",
+  "createdAt": "2026-12-18T06:21:47.349Z",
+  "objective": "maximize surviving score, then spin frequency and spin clears",
+  "training": {
+    "trials": 6,
+    "gamesPerTrial": 1,
+    "piecesPerGame": 150,
+    "depth": 2,
+    "seed": 4242,
+    "profile": "balanced"
+  },
+  "weights": {
+    "landingHeight": -4.500158825082766,
+    "eroded": 3.4181268101392694,
+    "rowTransitions": -3.2178882868487753,
+    "colTransitions": -9.348695305445199,
+    "holes": -8.2,
+    "wellSums": -3.3855972247263626,
+    "maxHeight": -2.6534975795820355,
+    "bumpiness": -0.3,
+    "aggregateHeight": -0.15,
+    "spinSlot": 6,
+    "spinPartial": 0.12206267674267288,
+    "spinCavity": 1.5,
+    "pointWeight": 0.03,
+    "attackWeight": 0.25,
+    "futureDecay": 0.68,
+    "optionLimit": 16
+  },
+  "selection": {
+    "fitness": 11716.666666666666,
+    "topOuts": 0,
+    "meanScore": 11450,
+    "meanPieces": 150,
+    "meanSpins": 10,
+    "meanSpinClears": 5,
+    "meanAttack": 20
+  },
+  "validation": {
+    "topOuts": 0,
+    "meanScore": 11625,
+    "meanPieces": 150,
+    "meanLines": 58,
+    "meanSpins": 10,
+    "meanSpinClears": 5.5,
+    "meanAttack": 17
+  }
+}
