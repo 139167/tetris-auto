@@ -37,6 +37,7 @@ node scripts/build-spin-lab.mjs
 - 速度：0.5–30 块/秒。它是目标间隔；实际速度还受当前机器上的搜索耗时限制。
 - 策略：平衡、刷分、生存、All-Mini+、All-Spin、奇形 Spin。
 - Mods：No Hold 与 Invisible；Invisible 下每 5 秒显形约 0.5 秒，垃圾块始终可见。
+- 模拟攻击：可选 1–8 行与下一块/2 块/3 块后生效；界面显示待生效与已进入行数。
 - 前瞻：1–3 块。depth 2 是默认值，本地通常约 35–60 ms/块；depth 3 更适合低速观察。
 - 重放：同一场景与随机种子产生同一 7-bag 序列，速度和暂停不会改变决策。
 
@@ -50,10 +51,22 @@ node scripts/build-spin-lab.mjs
 - Spin 判定可明确选择 `standard`、`all-mini`、`all-mini-plus`、`all-spin`：非 T 方块以旋转为最后一次移动并且四个方向都动不了时，在 All-Mini 系列中记作 `all-spin-mini`，在 All-Spin 中记作完整 `all-spin`；T 的三转角判定独立保留。
 - No Hold：合法性枚举、换牌和搜索树都不会生成任何 Hold 动作或 Hold 分支。
 - Invisible：规则层同时提供 `visualBoard` 与规划用 `board`。前者在不可见阶段隐藏 1–7 号普通块而保留 8 号垃圾块；后者是模拟器持续维护的完美盘面记忆，所以决策不会因画面暂时消失而丢状态。
+- 对手攻击：`scheduleGarbage(lines, { delayPieces, holeMasks })` 建立待生效队列；每次方块锁定并结算后，到期攻击才从底部进入。垃圾行会向上推高现有堆叠、按空洞掩码填入 8 号垃圾块，并检测是否把方块挤出顶行。未指定掩码时由独立垃圾随机流生成，不改变 7-bag 序列。
 - Guideline 风格得分：Single/Double/Triple/Tetris、T-spin、mini、All-Spin、Combo、B2B ×1.5、Perfect Clear。
 - 另有一套 TETR.IO 多人 attack 的近似计算，便于观察 combo 乘数与 B2B 对攻击值的影响；它不是完整在线模式模拟器，结果不用于线上对局。
 
-实验台省略了重力、锁延迟、40 行隐藏缓冲、垃圾行和在线匹配。搜索器直接规划合法硬降，因此这些因素对本地策略比较没有影响，但迁移到完整游戏模拟时应重新加入。
+Spin 的收益会随一次放置实际清掉的行数变化：
+
+| 判定 | 0 行 | 1 行 | 2 行 | 3 行 |
+| --- | ---: | ---: | ---: | ---: |
+| T-Spin / All-Spin 完整 | 400 | 800 | 1200 | 1600 |
+| T-Spin Mini / All-Spin Mini | 100 | 200 | 400 | — |
+| 估算 attack：完整 spin | 0 | 2 | 4 | 6 |
+| 估算 attack：mini spin | 0 | 1 | 2 | — |
+
+Combo、B2B ×1.5 和 Perfect Clear 会在这张基础表上继续叠加；最终值以 [`engine.js`](engine.js) 的 `scorePlacement()` 返回的 `base / comboPoints / pcPoints / points / attack` 为准。
+
+实验台省略了重力、锁延迟、40 行隐藏缓冲、实际对手状态和在线匹配。垃圾行采用确定性的本地攻击队列近似：支持延迟锁定、任意列空洞和 top-out，但不模拟完整 TETR.IO 的 Garbage 随机规则、Windup、Surge 或网络时序。搜索器直接规划合法硬降，迁移到完整游戏模拟时应重新接入这些真实时序。
 
 ## 搜索与 spin 搭建
 
@@ -64,6 +77,30 @@ node scripts/build-spin-lab.mjs
 3. 通用 spin 槽位特征：T 形槽会用屋檐、支撑和封角识别；开启 All-Mini / All-Spin 时，还会枚举 I/J/L/O/S/Z 的每种旋转，寻找“填满后四向全被挡住”的封闭空腔。对有意屋檐造成的“洞”会给予部分补偿，否则纯生存权重会把所有 spin 构造都当成错误。
 
 Hold 是真正参与前瞻的动作：首回合可以把当前块放进 Hold 槽，之后可比较“打当前块”和“换 Hold 块”的两条分支。No Hold 会在候选生成前直接关闭这些分支。`chooseMove()` 返回的 `expected` 会列出规划器预估的消行、spin 类型、分数、B2B、规则、节点数和搜索深度。
+
+### 影子棋盘与输入方块流
+
+浏览器 agent 使用 `createShadowPlanner()`，不再把每回合的页面棋盘当真值：
+
+1. 新局第一次规划时读取一次初始盘面，建立机器人自己的 `ShadowBoard`。
+2. 正常回合只接收当前块、Next、Hold、Combo/B2B 和规则状态。
+3. 规划器在自己的棋盘上搜索；待生效攻击会作为“锁定后到期”的垃圾行进入搜索树，因此候选落点看到的是加上即将到来垃圾行后的棋盘。
+4. 动作确定后，用同一套 `place()` 与消行逻辑把落子写入自己的棋盘；客户端确认垃圾事件已经生效后，再按事件序号把同一批垃圾行插入影子棋盘。
+5. 如果客户端因为重开、切换规则、垃圾历史缺失或外部落子导致计数不连续，影子棋盘会明确重新同步一次；同一未提交回合重复规划则是幂等的，不会重复落子。
+
+本地测试会故意在第二回合传入一个全部填满的错误 `observation.board`，确认规划器仍使用自己的棋盘并给出能在真实模拟器执行的合法动作。`window.__spinLabAgent.inspectShadow()` 可查看当前影子棋盘。这个机制把“方块流/规则输入”和“盘面重建”解耦，适合以后接一个独立客户端适配器；当前仓库仍未实现 tetr.io 客户端读取、输入合成或在线挂载。
+
+对手攻击在 Invisible 下的信息流为：
+
+```text
+pending garbage 事件（行数、期限、holeMasks）
+        ↓ 规划下一块时作为到期后棋盘参与前瞻
+方块锁定 → 到期垃圾行进入正式棋盘
+        ↓ garbageRevision + garbageEvents
+影子棋盘按事件序号插入同样的垃圾行
+```
+
+可见画面里垃圾块不会被 Invisible 隐藏，因此既能从 `visualBoard` 校验垃圾空洞，也不需要重新识别被隐藏的普通块。
 
 ## 无头实验
 
@@ -113,6 +150,10 @@ __spinLab.getSnapshot();    // 上述内容 + 统计 + 速度 + 运行状态
 __spinLab.setSpeed(8);      // 目标块/秒
 __spinLab.setRunning(true); // 开始/暂停
 __spinLab.step();           // 用已注册 driver 走一步
+__spinLab.sendAttack(2, {
+  delayPieces: 1,
+  holeMasks: [(1 << 2), (1 << 7)],
+});                        // 本地模拟对手攻击
 __spinLab.reset({
   seed: 77,
   scenario: 'sspin',
@@ -128,6 +169,7 @@ __spinLabAgent.setDepth(1);
 __spinLabAgent.setRule('all-spin');
 __spinLabAgent.setNoHold(true);
 __spinLabAgent.setInvisible(true);
+__spinLabAgent.inspectShadow(); // { board, piecesAtPlan, ... }
 __spinLabAgent.state;
 ```
 
@@ -160,6 +202,7 @@ npm run lab:e2e
 - 更换种子后能持续运行、得分和消行；
 - 运行时把目标速度改为 20 块/秒；
 - 在 S 槽、All-Spin、No Hold、Invisible 组合下选到奇形 spin；断言 Hold 禁用、可见盘面隐藏而记忆盘面仍完整；
+- 在 Invisible 下发送两行延迟攻击，断言攻击参与前瞻、到期后进入棋盘、指定空洞正确、影子棋盘按事件同步且垃圾块仍然可见；
 - 页面无脚本错误；截图保存到 [`screenshots/browser-e2e.png`](screenshots/browser-e2e.png)。
 
 ## 机制资料与边界

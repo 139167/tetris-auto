@@ -14,7 +14,9 @@ synthetic key events — including T-spins and hold.
 > Violentmonkey single-file build,
 > [`userscript/spin-lab.user.js`](userscript/spin-lab.user.js), deterministic seeds,
 > No Hold / Invisible / All-Mini / All-Spin mods, non-T spin pocket search,
-> headless benchmarks, a small weight tuner and browser end-to-end tests. It
+> a piece-stream shadow-board planner, variable mini-spin payouts, headless
+> benchmarks, delayed garbage/attack queues for Invisible play, a small weight
+> tuner and browser end-to-end tests. It
 > does not read remote clients, synthesize game input or connect to tetr.io.
 
 ![The bot playing the bundled mock client](docs/demo.png)
