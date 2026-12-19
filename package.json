@@ -22,7 +22,8 @@
     "lab:train": "node lab/train.js --trials 6 --games 1 --pieces 150 --depth 2 --seed 4242",
     "lab:e2e": "node lab/e2e.js",
     "test": "node --test \"test/*.test.js\"",
-    "bot:build": "node scripts/build-spin-bot.mjs"
+    "bot:build": "node scripts/build-spin-bot.mjs",
+    "e2e:spinbot": "node scripts/e2e-spin-bot.mjs"
   },
   "dependencies": {
     "playwright-core": "^1.49.0",
