@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { COLS, ROWS, SpinLabGame, boardMetrics } from '../lab/engine.js';
-import { DEFAULT_WEIGHTS, chooseMove, evaluateBoard } from '../lab/planner.js';
+import {
+  COLS,
+  ROWS,
+  SpinLabGame,
+  boardMetrics,
+  garbageMaskFromHoles,
+} from '../lab/engine.js';
+import {
+  DEFAULT_WEIGHTS,
+  chooseMove,
+  createShadowPlanner,
+  evaluateBoard,
+} from '../lab/planner.js';
 
 function signature(action) {
   return {
@@ -130,5 +141,72 @@ describe('spin lab planner', () => {
     assert.notDeepEqual(Array.from(observation.board), Array.from(observation.visualBoard));
     const hidden = chooseMove(observation, { profile: 'balanced', depth: 2 });
     assert.deepEqual(signature(hidden), signature(normal));
+  });
+
+  it('keeps its own board in sync from planned placements without rereading the client board', () => {
+    const game = new SpinLabGame({ seed: 31 });
+    const shadow = createShadowPlanner({ profile: 'balanced', depth: 2 });
+    for (let i = 0; i < 20; i += 1) {
+      const action = shadow.plan(game.observe());
+      assert.ok(action, `shadow planner returned no action at piece ${i}`);
+      game.apply(action);
+      assert.deepEqual(
+        Array.from(shadow.inspect().board),
+        Array.from(game.board),
+        `shadow board diverged after piece ${i}`,
+      );
+    }
+    assert.equal(game.pieces, 20);
+  });
+
+  it('ignores a corrupted per-turn board once the shadow board has been initialized', () => {
+    const game = new SpinLabGame({ seed: 37 });
+    const shadow = createShadowPlanner({ profile: 'balanced', depth: 2 });
+    game.apply(shadow.plan(game.observe()));
+
+    const corrupted = {
+      ...game.observe(),
+      board: new Uint8Array(ROWS * COLS).fill(8),
+    };
+    const action = shadow.plan(corrupted);
+    assert.ok(action, 'planner must use its shadow board, not the corrupted observation');
+    assert.doesNotThrow(() => game.apply(action));
+    assert.deepEqual(Array.from(shadow.inspect().board), Array.from(game.board));
+  });
+
+  it('is repeatable when the same uncommitted shadow turn is planned twice', () => {
+    const game = new SpinLabGame({ seed: 41 });
+    const shadow = createShadowPlanner({ profile: 'balanced', depth: 2 });
+    for (let i = 0; i < 5; i += 1) game.apply(shadow.plan(game.observe()));
+    const observation = game.observe();
+    const first = shadow.plan(observation);
+    const afterFirst = Array.from(shadow.inspect().board);
+    const second = shadow.plan(observation);
+    const afterSecond = Array.from(shadow.inspect().board);
+    assert.deepEqual(signature(second), signature(first));
+    assert.deepEqual(afterSecond, afterFirst);
+  });
+
+  it('includes pending garbage in lookahead and synchronizes committed rows into the shadow board', () => {
+    const game = new SpinLabGame({ seed: 43 });
+    const shadow = createShadowPlanner({ profile: 'balanced', depth: 2 });
+    for (let i = 0; i < 3; i += 1) game.apply(shadow.plan(game.observe()));
+
+    const masks = [garbageMaskFromHoles([2]), garbageMaskFromHoles([7])];
+    game.scheduleGarbage(2, { delayPieces: 1, holeMasks: masks });
+    const beforeAttack = shadow.plan(game.observe());
+    assert.equal(beforeAttack.expected.incomingGarbageLines, 2);
+    assert.equal(beforeAttack.expected.postGarbageOverflow, false);
+    const attackResult = game.apply(beforeAttack);
+    assert.equal(attackResult.garbageApplied.length, 1);
+    assert.equal(game.garbageLinesReceived, 2);
+
+    const afterAttack = shadow.plan(game.observe());
+    assert.ok(afterAttack);
+    game.apply(afterAttack);
+    assert.equal(shadow.inspect().lastGarbageId, 1);
+    assert.deepEqual(Array.from(shadow.inspect().board), Array.from(game.board));
+    assert.equal(game.board[(ROWS - 2) * COLS + 2], 0);
+    assert.equal(game.board[(ROWS - 1) * COLS + 7], 0);
   });
 });

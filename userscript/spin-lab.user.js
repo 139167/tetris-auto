@@ -204,6 +204,49 @@ function place(board, cells, x, y, id, cols = COLS, rows = ROWS) {
   return { board: next, cleared, eroded, clearedRows };
 }
 
+function garbageMaskFromHoles(holes) {
+  let mask = 0;
+  for (const x of holes) {
+    if (Number.isInteger(x) && x >= 0 && x < COLS) mask |= 1 << x;
+  }
+  return mask & ((1 << COLS) - 1);
+}
+
+/**
+ * Push the existing stack upward by `holeMasks.length` rows and insert garbage
+ * (piece id 8) along the bottom. A set bit in a mask is an empty hole; every
+ * other column in that garbage row is filled. `overflow` reports blocks pushed
+ * above the visible 20-row playfield.
+ */
+function insertGarbageRows(board, holeMasks = []) {
+  const rows = Math.max(0, Math.min(ROWS, holeMasks.length));
+  if (!rows) return { board: cloneBoard(board), overflow: false, rows: 0 };
+  const next = emptyBoard();
+  let overflow = false;
+  for (let y = 0; y < ROWS; y += 1) {
+    const nextY = y - rows;
+    for (let x = 0; x < COLS; x += 1) {
+      const value = board[y * COLS + x];
+      if (!value) continue;
+      if (nextY < 0) {
+        overflow = true;
+      } else {
+        next[nextY * COLS + x] = value;
+      }
+    }
+  }
+
+  const columnMask = (1 << COLS) - 1;
+  for (let i = 0; i < rows; i += 1) {
+    const y = ROWS - rows + i;
+    const holes = Number(holeMasks[i]) & columnMask;
+    for (let x = 0; x < COLS; x += 1) {
+      if ((holes & (1 << x)) === 0) next[y * COLS + x] = 8;
+    }
+  }
+  return { board: next, overflow, rows };
+}
+
 function boardIsEmpty(board) {
   for (let i = 0; i < board.length; i += 1) if (board[i]) return false;
   return true;
@@ -890,6 +933,13 @@ class SpinLabGame {
     this.perfectClears = 0;
     this.topOuts = 0;
     this.gameOver = false;
+    this.topOutReason = null;
+    this.garbageQueue = [];
+    this.activatedGarbage = [];
+    this.garbageEventCounter = 0;
+    this.garbageRevision = 0;
+    this.garbageLinesReceived = 0;
+    this.garbageRandom = mulberry32((Number(seed) ^ 0x9e3779b9) >>> 0);
     this.lastClear = null;
     this.history = [];
     this.startedAt = performance.now();
@@ -959,6 +1009,18 @@ class SpinLabGame {
       lines: this.lines,
       score: this.score,
       attack: this.attack,
+      garbageQueue: this.garbageQueue.map((entry) => ({
+        ...entry,
+        holeMasks: entry.holeMasks.slice(),
+      })),
+      garbageEvents: this.activatedGarbage.map((entry) => ({
+        ...entry,
+        holeMasks: entry.holeMasks.slice(),
+      })),
+      garbageRevision: this.garbageRevision,
+      garbagePendingLines: this.garbageQueue.reduce((sum, entry) => sum + entry.lines, 0),
+      garbageReceived: this.garbageLinesReceived,
+      topOutReason: this.topOutReason,
       rules: { ...this.rules },
       gameOver: this.gameOver,
       seed: this.seed,
@@ -1013,7 +1075,92 @@ class SpinLabGame {
     if (!this.rules.noHold && !current.length && this.hold && this.hold !== this.queue[0]) {
       held = placements(this.board, this.hold, spinOptions);
     }
-    if (!current.length && !held.length) this.gameOver = true;
+    if (!current.length && !held.length) {
+      this.gameOver = true;
+      if (!this.topOutReason) this.topOutReason = 'block-out';
+    }
+  }
+
+  /**
+   * Queue a local opponent attack. `delayPieces` is measured in future locks and
+   * a value of 0 or 1 both take effect after the next piece locks. Supplying
+   * holeMasks gives exact garbage rows; otherwise holes are generated
+   * deterministically from a garbage-only PRNG stream.
+   */
+  scheduleGarbage(lines = 1, options = {}) {
+    if (this.gameOver) return [];
+    const count = Math.max(1, Math.min(ROWS, Math.floor(Number(lines) || 1)));
+    const delayPieces = Math.max(0, Math.min(20, Math.floor(Number(options.delayPieces ?? 1))));
+    const holesPerLine = Math.max(
+      1,
+      Math.min(COLS - 1, Math.floor(Number(options.holesPerLine ?? 1))),
+    );
+    const supplied = Array.isArray(options.holeMasks) ? options.holeMasks : [];
+    const holeMasks = [];
+    for (let i = 0; i < count; i += 1) {
+      if (supplied[i] !== undefined) {
+        holeMasks.push(Number(supplied[i]) & ((1 << COLS) - 1));
+        continue;
+      }
+      let mask = 0;
+      while (this._bitCount(mask) < holesPerLine) {
+        mask |= 1 << Math.floor(this.garbageRandom() * COLS);
+      }
+      holeMasks.push(mask);
+    }
+    const entry = {
+      id: ++this.garbageEventCounter,
+      lines: count,
+      holeMasks,
+      delayPieces,
+      dueAtPiece: this.pieces + Math.max(1, delayPieces),
+      source: options.source || 'local-demo',
+      state: 'pending',
+    };
+    this.garbageQueue.push(entry);
+    return [{ ...entry, holeMasks: holeMasks.slice() }];
+  }
+
+  _bitCount(value) {
+    let n = value >>> 0;
+    let count = 0;
+    while (n) {
+      n &= n - 1;
+      count += 1;
+    }
+    return count;
+  }
+
+  _activateDueGarbage() {
+    const due = [];
+    const pending = [];
+    for (const entry of this.garbageQueue) {
+      if (entry.dueAtPiece <= this.pieces) due.push(entry);
+      else pending.push(entry);
+    }
+    this.garbageQueue = pending;
+    const applied = [];
+    for (const entry of due) {
+      const inserted = insertGarbageRows(this.board, entry.holeMasks);
+      this.board = inserted.board;
+      if (inserted.overflow) {
+        this.gameOver = true;
+        this.topOutReason = 'garbage';
+        this.topOuts += 1;
+      }
+      const active = {
+        ...entry,
+        holeMasks: entry.holeMasks.slice(),
+        state: 'active',
+        appliedAtPiece: this.pieces,
+        overflow: inserted.overflow,
+      };
+      this.activatedGarbage.push(active);
+      this.garbageLinesReceived += entry.lines;
+      applied.push({ ...active, holeMasks: active.holeMasks.slice() });
+    }
+    this.garbageRevision = this.activatedGarbage.length;
+    return applied;
   }
 
   apply(action) {
@@ -1067,9 +1214,16 @@ class SpinLabGame {
     this.history.push({ piece: played, points: scored.points, lines: result.cleared, spin: chosen.spin?.kind || null });
     if (this.history.length > 100) this.history.shift();
 
+    const garbageApplied = this._activateDueGarbage();
     this._fillQueue(7);
-    this._refreshGameOver();
-    return { ...scored, placement: chosen, gameOver: this.gameOver };
+    if (!this.gameOver) this._refreshGameOver();
+    return {
+      ...scored,
+      placement: chosen,
+      garbageApplied,
+      gameOver: this.gameOver,
+      topOutReason: this.topOutReason,
+    };
   }
 }
 
@@ -1358,6 +1512,25 @@ function immediateScore(state, result, spin, rules) {
   return scorePlacement({ combo: state.combo, b2b: state.b2b }, result, spin, rules);
 }
 
+function applyQueuedGarbageAfterLock(board, state, nextPieces) {
+  const pending = state.garbageQueue || [];
+  let nextBoard = board;
+  let overflow = false;
+  let lines = 0;
+  const remaining = [];
+  for (const entry of pending) {
+    if (entry.dueAtPiece <= nextPieces) {
+      const inserted = insertGarbageRows(nextBoard, entry.holeMasks);
+      nextBoard = inserted.board;
+      overflow = overflow || inserted.overflow;
+      lines += entry.lines ?? entry.holeMasks.length;
+    } else {
+      remaining.push(entry);
+    }
+  }
+  return { board: nextBoard, remaining, overflow, lines };
+}
+
 /**
  * Generate pruned first-level actions for a search state. Every action carries
  * its heuristic and immediate game reward so callers don't recompute them.
@@ -1370,11 +1543,20 @@ function candidateActions(state, weights, rules) {
   const append = (useHold, piece, placement, holdAfter) => {
     const result = { board: placement.board, cleared: placement.cleared };
     const scored = immediateScore(state, result, placement.spin, rules);
-    const heuristic = evaluateBoard(placement.board, weights, {
+    const nextPieces = (state.pieces ?? 0) + 1;
+    const garbage = applyQueuedGarbageAfterLock(
+      placement.board,
+      state,
+      nextPieces,
+    );
+    const heuristic = evaluateBoard(garbage.board, weights, {
       spinRule: rules.spinRule,
     });
     const nextState = {
-      board: placement.board,
+      board: garbage.board,
+      pieces: nextPieces,
+      garbageQueue: garbage.remaining,
+      postGarbageOverflow: garbage.overflow,
       queue: state.queue.slice(1),
       hold: holdAfter,
       combo: scored.combo,
@@ -1395,6 +1577,9 @@ function candidateActions(state, weights, rules) {
       scored,
       heuristic: heuristic.score,
       heuristicFeatures: heuristic,
+      nextBoard: garbage.board,
+      incomingGarbageLines: garbage.lines,
+      postGarbageOverflow: garbage.overflow,
       nextState,
     });
   };
@@ -1418,7 +1603,8 @@ function candidateActions(state, weights, rules) {
     action.scored.points * weights.pointWeight +
     action.scored.attack * weights.attackWeight +
     action.heuristic +
-    (action.spin ? 2 : 0);
+    (action.spin ? 2 : 0) -
+    (action.postGarbageOverflow ? 1e9 : 0);
   out.sort(
     (a, b) =>
       rank(b) - rank(a) ||
@@ -1472,12 +1658,18 @@ function chooseMove(observation, options = {}) {
   let nodes = 0;
 
   const terminalHeuristic = (state) =>
-    evaluateBoard(state.board, weights, { spinRule: rules.spinRule }).score;
+    state.postGarbageOverflow
+      ? -1e9
+      : evaluateBoard(state.board, weights, { spinRule: rules.spinRule }).score;
 
   const continuation = (state, remaining) => {
     nodes += 1;
+    if (state.postGarbageOverflow) return -1e9;
     if (!state.queue.length) return terminalHeuristic(state);
-    const key = `${remaining}|${state.hold || '-'}|${state.queue.slice(0, remaining).join('')}|${state.combo}|${state.b2b}|${boardKey(state.board)}`;
+    const garbageKey = (state.garbageQueue || [])
+      .map((entry) => `${entry.id}:${entry.dueAtPiece}`)
+      .join(',');
+    const key = `${remaining}|${state.pieces ?? 0}|${garbageKey}|${state.hold || '-'}|${state.queue.slice(0, remaining).join('')}|${state.combo}|${state.b2b}|${boardKey(state.board)}`;
     if (memo.has(key)) return memo.get(key);
 
     const actions = candidateActions(state, weights, rules);
@@ -1507,6 +1699,11 @@ function chooseMove(observation, options = {}) {
 
   const rootState = {
     board: observation.board,
+    pieces: observation.pieces ?? 0,
+    garbageQueue: (observation.garbageQueue || []).map((entry) => ({
+      ...entry,
+      holeMasks: entry.holeMasks.slice(),
+    })),
     queue: observation.queue.slice(),
     hold: rules.noHold ? null : (observation.hold ?? null),
     combo: observation.combo ?? -1,
@@ -1525,7 +1722,9 @@ function chooseMove(observation, options = {}) {
       action.scored.points * weights.pointWeight +
       action.scored.attack * weights.attackWeight;
     let value;
-    if (depth <= 1) {
+    if (action.postGarbageOverflow) {
+      value = reward + action.heuristic - 1e9;
+    } else if (depth <= 1) {
       value = reward + action.heuristic;
     } else {
       value = reward + decay * continuation(action.nextState, depth - 1);
@@ -1547,6 +1746,9 @@ function chooseMove(observation, options = {}) {
       spin: best.spin?.kind || null,
       spinRule: rules.spinRule,
       noHold: rules.noHold,
+      pieces: (rootState.pieces ?? 0) + 1,
+      incomingGarbageLines: best.incomingGarbageLines,
+      postGarbageOverflow: best.postGarbageOverflow,
       combo: best.scored.combo,
       b2b: best.scored.b2b,
       b2bApplied: best.scored.b2bApplied,
@@ -1564,6 +1766,138 @@ function createPlanner(baseOptions = {}) {
     options: { ...baseOptions },
     choose(observation, override = {}) {
       return chooseMove(observation, { ...baseOptions, ...override });
+    },
+  };
+}
+
+function shadowRulesSignature(observation) {
+  const rules = observation.rules || {};
+  return JSON.stringify({
+    spinRule:
+      rules.spinRule ?? (rules.allSpin ? 'all-spin' : 'standard'),
+    noHold: rules.noHold ?? observation.holdEnabled === false,
+    invisible: !!rules.invisible,
+    invisiblePeriodMs: rules.invisiblePeriodMs ?? null,
+    invisibleFlashMs: rules.invisibleFlashMs ?? null,
+    combo: rules.combo ?? true,
+    b2b: rules.b2b ?? true,
+    perfectClear: rules.perfectClear ?? true,
+    pointScale: rules.pointScale ?? 1,
+  });
+}
+
+/**
+ * Shadow-board planner for piece-stream clients.
+ *
+ * On a new game it takes one initial-board snapshot, then ignores the client's
+ * board on subsequent turns. Each planned placement is applied to the internal
+ * board with the same SRS placement/line-clear code as the rules engine. The
+ * client only has to keep supplying current piece, queue, hold, stats and
+ * rules; board recognition is no longer part of the per-turn information path.
+ *
+ * `inspect()` deliberately returns a copy for tests and diagnostics.
+ */
+function createShadowPlanner(baseOptions = {}) {
+  const planner = createPlanner(baseOptions);
+  let memory = null;
+
+  const resetMemory = (observation) => {
+    const board = cloneBoard(observation.board || new Uint8Array(COLS * ROWS));
+    const events = observation.garbageEvents || [];
+    const highestEventId = events.reduce(
+      (highest, event) => Math.max(highest, Number(event.id) || 0),
+      0,
+    );
+    memory = {
+      board,
+      seed: observation.seed ?? null,
+      scenario: observation.scenario ?? null,
+      rulesSignature: shadowRulesSignature(observation),
+      piecesAtPlan: null,
+      beforeBoard: cloneBoard(board),
+      lastGarbageId: Math.max(highestEventId, Number(observation.garbageRevision) || 0),
+    };
+  };
+
+  const syncCommittedGarbage = (observation) => {
+    const revision = Number(observation.garbageRevision) || 0;
+    if (revision < memory.lastGarbageId) return false;
+    if (revision === memory.lastGarbageId) return true;
+    const events = observation.garbageEvents || [];
+    for (let expectedId = memory.lastGarbageId + 1; expectedId <= revision; expectedId += 1) {
+      const event = events.find((candidate) => candidate.id === expectedId);
+      if (!event) return false;
+      memory.board = insertGarbageRows(memory.board, event.holeMasks).board;
+      memory.lastGarbageId = expectedId;
+    }
+    return true;
+  };
+
+  return {
+    plan(observation, override = {}) {
+      const pieces = observation.pieces ?? 0;
+      const rulesSignature = shadowRulesSignature(observation);
+      const identityChanged =
+        memory &&
+        (memory.seed !== (observation.seed ?? null) ||
+          memory.scenario !== (observation.scenario ?? null) ||
+          memory.rulesSignature !== rulesSignature);
+
+      if (!memory || pieces === 0 || identityChanged || pieces < memory.piecesAtPlan) {
+        resetMemory(observation);
+      } else if (pieces === memory.piecesAtPlan) {
+        // The same turn was planned again before the client committed it.
+        memory.board = cloneBoard(memory.beforeBoard);
+      } else if (pieces !== memory.piecesAtPlan + 1) {
+        // An external move (or several) bypassed this planner. Shadow tracking
+        // cannot reconstruct an unobserved placement, so recover once from the
+        // supplied reset/snapshot and resume self-tracking on the next turn.
+        resetMemory(observation);
+      }
+
+      if (memory.piecesAtPlan !== null && !syncCommittedGarbage(observation)) {
+        // Garbage history was truncated or otherwise inconsistent. Treat the
+        // supplied snapshot as a new baseline and resume shadow tracking.
+        resetMemory(observation);
+      }
+
+      memory.beforeBoard = cloneBoard(memory.board);
+      memory.piecesAtPlan = pieces;
+      const action = planner.choose(
+        { ...observation, board: cloneBoard(memory.board) },
+        override,
+      );
+      if (action) {
+        const cells =
+          action.cells ||
+          cellsFor(action.played, action.internalRot ?? action.rot);
+        const result = place(
+          memory.board,
+          cells,
+          action.col,
+          action.row,
+          PIECE_ID[action.played],
+        );
+        memory.board = result.board;
+      }
+      return action;
+    },
+
+    inspect() {
+      if (!memory) return null;
+      return {
+        board: cloneBoard(memory.board),
+        beforeBoard: cloneBoard(memory.beforeBoard),
+        piecesAtPlan: memory.piecesAtPlan,
+        lastGarbageId: memory.lastGarbageId,
+        seed: memory.seed,
+        scenario: memory.scenario,
+        rulesSignature: memory.rulesSignature,
+      };
+    },
+
+    reset() {
+      memory = null;
     },
   };
 }
@@ -1707,9 +2041,10 @@ function attachSpinLabAgent(options = {}) {
   hint.className = 'hint';
   panel.append(grid, checkLabel, noHoldLabel, invisibleLabel, hint);
 
+  const shadowPlanner = createShadowPlanner();
   const driver = {
     plan(observation) {
-      return chooseMove(observation, {
+      return shadowPlanner.plan(observation, {
         profile: state.profile,
         depth: state.depth,
       });
@@ -1736,6 +2071,7 @@ function attachSpinLabAgent(options = {}) {
     if (state.spinRule === 'all-spin') notes.push('非 T 的固定旋转记为完整 All-Spin。');
     if (state.noHold) notes.push('Hold 动作和分支已被搜索器完全移除。');
     if (state.invisible) notes.push('画面每 5 秒显形；规划器使用持续维护的盘面记忆。');
+    notes.push('正常回合使用机器人自己的影子棋盘，不再读取页面给出的真实棋盘。');
     hint.textContent = notes.join(' ');
   };
   const syncRules = () => {
@@ -1787,6 +2123,10 @@ function attachSpinLabAgent(options = {}) {
     state,
     api,
     driver,
+    shadowPlanner,
+    inspectShadow() {
+      return shadowPlanner.inspect();
+    },
     setProfile(profile) {
       if (!PLANNER_PROFILES[profile]) throw new Error(`unknown profile: ${profile}`);
       profileSelect.value = profile;
@@ -1818,6 +2158,7 @@ function attachSpinLabAgent(options = {}) {
       active = false;
       handle.active = false;
       if (api.setDriver) api.setDriver(null);
+      shadowPlanner.reset();
       panel.textContent = '';
       if (attachedAgent === handle) attachedAgent = null;
     },
@@ -1848,6 +2189,7 @@ function bootstrapSpinLabAgent() {
     bootstrapSpinLabAgent,
     chooseMove,
     createPlanner,
+    createShadowPlanner,
     evaluateBoard,
     findSpinSlots,
     findGeneralSpinSlots,

@@ -1,4 +1,4 @@
-import { PLANNER_PROFILES, chooseMove } from './planner.js';
+import { PLANNER_PROFILES, createShadowPlanner } from './planner.js';
 import { SPIN_RULES } from './engine.js';
 
 /**
@@ -126,9 +126,10 @@ export function attachSpinLabAgent(options = {}) {
   hint.className = 'hint';
   panel.append(grid, checkLabel, noHoldLabel, invisibleLabel, hint);
 
+  const shadowPlanner = createShadowPlanner();
   const driver = {
     plan(observation) {
-      return chooseMove(observation, {
+      return shadowPlanner.plan(observation, {
         profile: state.profile,
         depth: state.depth,
       });
@@ -155,6 +156,7 @@ export function attachSpinLabAgent(options = {}) {
     if (state.spinRule === 'all-spin') notes.push('非 T 的固定旋转记为完整 All-Spin。');
     if (state.noHold) notes.push('Hold 动作和分支已被搜索器完全移除。');
     if (state.invisible) notes.push('画面每 5 秒显形；规划器使用持续维护的盘面记忆。');
+    notes.push('正常回合使用机器人自己的影子棋盘，不再读取页面给出的真实棋盘。');
     hint.textContent = notes.join(' ');
   };
   const syncRules = () => {
@@ -206,6 +208,10 @@ export function attachSpinLabAgent(options = {}) {
     state,
     api,
     driver,
+    shadowPlanner,
+    inspectShadow() {
+      return shadowPlanner.inspect();
+    },
     setProfile(profile) {
       if (!PLANNER_PROFILES[profile]) throw new Error(`unknown profile: ${profile}`);
       profileSelect.value = profile;
@@ -237,6 +243,7 @@ export function attachSpinLabAgent(options = {}) {
       active = false;
       handle.active = false;
       if (api.setDriver) api.setDriver(null);
+      shadowPlanner.reset();
       panel.textContent = '';
       if (attachedAgent === handle) attachedAgent = null;
     },

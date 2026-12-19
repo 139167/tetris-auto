@@ -50,6 +50,7 @@ const footer = `
     bootstrapSpinLabAgent,
     chooseMove,
     createPlanner,
+    createShadowPlanner,
     evaluateBoard,
     findSpinSlots,
     findGeneralSpinSlots,

@@ -27,6 +27,7 @@ describe('spin lab injectable bundle', () => {
     assert.equal(runtime.version, 1);
     assert.equal(runtime.localOnly, true);
     assert.equal(typeof runtime.chooseMove, 'function');
+    assert.equal(typeof runtime.createShadowPlanner, 'function');
     assert.equal(typeof runtime.SpinLabGame, 'function');
     assert.equal(typeof runtime.ScorePlacement, 'undefined');
     assert.equal(typeof runtime.scorePlacement, 'function');
