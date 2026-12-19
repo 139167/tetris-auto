@@ -15,6 +15,11 @@ import { startLabServer } from './server.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const screenshot = path.join(here, 'screenshots', 'browser-e2e.png');
+const invisibleObserverScreenshot = path.join(
+  here,
+  'screenshots',
+  'invisible-observer.png',
+);
 const temporaryBrowserCache = '/private/tmp/spin-lab-playwright';
 if (!process.env.PLAYWRIGHT_BROWSERS_PATH && fs.existsSync(temporaryBrowserCache)) {
   process.env.PLAYWRIGHT_BROWSERS_PATH = temporaryBrowserCache;
@@ -139,11 +144,14 @@ async function main() {
     assert.equal(modView.holdEnabled, false);
     assert.equal(modView.allSpins >= 1, true);
     assert.equal(modView.visibility.visible, false);
+    assert.equal(modView.visibility.observerAlpha <= 0.2, true);
     assert.equal(modView.visualHasPlacedS, false);
     assert.equal(modView.memoryHasPlacedS, true);
     assert.match(modView.rulesLabel, /No Hold/);
     assert.match(modView.rulesLabel, /Invisible/);
-    assert.match(modView.rulesLabel, /记忆中/);
+    assert.match(modView.rulesLabel, /观察者/);
+    fs.mkdirSync(path.dirname(invisibleObserverScreenshot), { recursive: true });
+    await page.screenshot({ path: invisibleObserverScreenshot, fullPage: true });
 
     // Queue a delayed two-row attack while Invisible + No Hold are active.
     // The planner must include it in lookahead, the engine inserts it after the
@@ -253,6 +261,7 @@ async function main() {
           },
           targetSpeed: speedNow,
           screenshot: path.relative(root, screenshot),
+          invisibleObserverScreenshot: path.relative(root, invisibleObserverScreenshot),
           pageErrors,
         },
         null,

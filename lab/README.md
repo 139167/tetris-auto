@@ -2,7 +2,7 @@
 
 这是一个只在本机运行的俄罗斯方块研究环境。它把规则、搜索、训练和浏览器交互拆开，方便观察“机器人怎样主动留出槽位，再用 spin 兑现”，以及不同参数对分数、spin 频率和生存率的影响。
 
-它不读取远程游戏画布、不合成键盘事件、不连接 tetr.io 或任何在线服务。[`dist/spin-lab-agent.js`](../dist/spin-lab-agent.js) 也会在非 `localhost` / `127.0.0.1` 页面直接拒绝挂载。
+它不读取远程游戏画布、不合成键盘事件、不连接任何在线游戏服务。[`dist/spin-lab-agent.js`](../dist/spin-lab-agent.js) 也会在非 `localhost` / `127.0.0.1` 页面直接拒绝挂载。
 
 ## 一分钟启动
 
@@ -36,7 +36,7 @@ node scripts/build-spin-lab.mjs
 - 场景：空棋盘、T-Spin Double、独立 T-Spin Mini、S 形奇巧 All-Spin、Combo 井、崎岖残局。
 - 速度：0.5–30 块/秒。它是目标间隔；实际速度还受当前机器上的搜索耗时限制。
 - 策略：平衡、刷分、生存、All-Mini+、All-Spin、奇形 Spin。
-- Mods：No Hold 与 Invisible；Invisible 下每 5 秒显形约 0.5 秒，垃圾块始终可见。
+- Mods：No Hold 与 Invisible；Invisible 下每 5 秒显形约 0.5 秒，垃圾块始终可见。观察者画布始终显示完整棋盘：隐身期间普通块降到约 16% 亮度，显形窗口内平滑升到 100% 再平滑降回暗色；机器人输入仍使用不可见的 `visualBoard` 与自身记忆。
 - 模拟攻击：可选 1–8 行与下一块/2 块/3 块后生效；界面显示待生效与已进入行数。
 - 前瞻：1–3 块。depth 2 是默认值，本地通常约 35–60 ms/块；depth 3 更适合低速观察。
 - 重放：同一场景与随机种子产生同一 7-bag 序列，速度和暂停不会改变决策。
@@ -50,10 +50,10 @@ node scripts/build-spin-lab.mjs
 - T-spin 使用三转角规则；前缘两角不齐时记为 T-spin mini，使用第四踢墙位时记为完整 T-spin。
 - Spin 判定可明确选择 `standard`、`all-mini`、`all-mini-plus`、`all-spin`：非 T 方块以旋转为最后一次移动并且四个方向都动不了时，在 All-Mini 系列中记作 `all-spin-mini`，在 All-Spin 中记作完整 `all-spin`；T 的三转角判定独立保留。
 - No Hold：合法性枚举、换牌和搜索树都不会生成任何 Hold 动作或 Hold 分支。
-- Invisible：规则层同时提供 `visualBoard` 与规划用 `board`。前者在不可见阶段隐藏 1–7 号普通块而保留 8 号垃圾块；后者是模拟器持续维护的完美盘面记忆，所以决策不会因画面暂时消失而丢状态。
+- Invisible：规则层同时提供 `visualBoard` 与规划用 `board`。前者在不可见阶段隐藏 1–7 号普通块而保留 8 号垃圾块，供视觉输入模型使用；后者是模拟器持续维护的完美盘面记忆，所以决策不会因画面暂时消失而丢状态。页面画布不使用这个被遮罩的 `visualBoard` 作画，而是用观察者视图显示完整 `board`：普通块按 `observerAlpha` 平滑变暗/变亮，8 号垃圾块始终满亮度。`invisibleDimAlpha`（默认 0.16）与 `invisibleFadeMs`（默认 140 ms）可调，`boardVisibility()` 返回当前 `observerAlpha / hiddenAlpha / fadeMs`。
 - 对手攻击：`scheduleGarbage(lines, { delayPieces, holeMasks })` 建立待生效队列；每次方块锁定并结算后，到期攻击才从底部进入。垃圾行会向上推高现有堆叠、按空洞掩码填入 8 号垃圾块，并检测是否把方块挤出顶行。未指定掩码时由独立垃圾随机流生成，不改变 7-bag 序列。
 - Guideline 风格得分：Single/Double/Triple/Tetris、T-spin、mini、All-Spin、Combo、B2B ×1.5、Perfect Clear。
-- 另有一套 TETR.IO 多人 attack 的近似计算，便于观察 combo 乘数与 B2B 对攻击值的影响；它不是完整在线模式模拟器，结果不用于线上对局。
+- 另有一套多人 attack 的近似计算，便于观察 combo 乘数与 B2B 对攻击值的影响；它不是完整在线模式模拟器，结果不用于线上对局。
 
 Spin 的收益会随一次放置实际清掉的行数变化：
 
@@ -66,7 +66,7 @@ Spin 的收益会随一次放置实际清掉的行数变化：
 
 Combo、B2B ×1.5 和 Perfect Clear 会在这张基础表上继续叠加；最终值以 [`engine.js`](engine.js) 的 `scorePlacement()` 返回的 `base / comboPoints / pcPoints / points / attack` 为准。
 
-实验台省略了重力、锁延迟、40 行隐藏缓冲、实际对手状态和在线匹配。垃圾行采用确定性的本地攻击队列近似：支持延迟锁定、任意列空洞和 top-out，但不模拟完整 TETR.IO 的 Garbage 随机规则、Windup、Surge 或网络时序。搜索器直接规划合法硬降，迁移到完整游戏模拟时应重新接入这些真实时序。
+实验台省略了重力、锁延迟、40 行隐藏缓冲、实际对手状态和在线匹配。垃圾行采用确定性的本地攻击队列近似：支持延迟锁定、任意列空洞和 top-out，但不模拟完整在线对局的专用垃圾随机、蓄力或网络时序。搜索器直接规划合法硬降，迁移到完整游戏模拟时应重新接入这些真实时序。
 
 ## 搜索与 spin 搭建
 
@@ -88,7 +88,7 @@ Hold 是真正参与前瞻的动作：首回合可以把当前块放进 Hold 槽
 4. 动作确定后，用同一套 `place()` 与消行逻辑把落子写入自己的棋盘；客户端确认垃圾事件已经生效后，再按事件序号把同一批垃圾行插入影子棋盘。
 5. 如果客户端因为重开、切换规则、垃圾历史缺失或外部落子导致计数不连续，影子棋盘会明确重新同步一次；同一未提交回合重复规划则是幂等的，不会重复落子。
 
-本地测试会故意在第二回合传入一个全部填满的错误 `observation.board`，确认规划器仍使用自己的棋盘并给出能在真实模拟器执行的合法动作。`window.__spinLabAgent.inspectShadow()` 可查看当前影子棋盘。这个机制把“方块流/规则输入”和“盘面重建”解耦，适合以后接一个独立客户端适配器；当前仓库仍未实现 tetr.io 客户端读取、输入合成或在线挂载。
+本地测试会故意在第二回合传入一个全部填满的错误 `observation.board`，确认规划器仍使用自己的棋盘并给出能在真实模拟器执行的合法动作。`window.__spinLabAgent.inspectShadow()` 可查看当前影子棋盘。这个机制把“方块流/规则输入”和“盘面重建”解耦，适合以后接一个独立客户端适配器；当前仓库仍未实现在线客户端读取、输入合成或在线挂载。
 
 对手攻击在 Invisible 下的信息流为：
 
@@ -202,11 +202,12 @@ npm run lab:e2e
 - 更换种子后能持续运行、得分和消行；
 - 运行时把目标速度改为 20 块/秒；
 - 在 S 槽、All-Spin、No Hold、Invisible 组合下选到奇形 spin；断言 Hold 禁用、可见盘面隐藏而记忆盘面仍完整；
+- 在 Invisible 隐身阶段确认观察者视图进入暗色渐变（`observerAlpha <= 0.2`），同时 `visualBoard` 对被隐藏的普通块保持不可见；额外截图保存到 [`screenshots/invisible-observer.png`](screenshots/invisible-observer.png)；
 - 在 Invisible 下发送两行延迟攻击，断言攻击参与前瞻、到期后进入棋盘、指定空洞正确、影子棋盘按事件同步且垃圾块仍然可见；
 - 页面无脚本错误；截图保存到 [`screenshots/browser-e2e.png`](screenshots/browser-e2e.png)。
 
-## 机制资料与边界
+## 机制范围与边界
 
-规则设计参考了 [TETR.IO 的社区机制整理](https://tetris.wiki/TETR.IO)：SRS+、All-Mini、All-Mini+、All-Spin、No Hold、Invisible、Multiplier combo、B2B Charging/Charging Surge，以及 T-spin/All-Spin 的区分。指导原则参考了 [Tetris Guideline](https://tetris.wiki/Guideline) 对 3-corner T-Spin、T-Spin Mini、SRS、Hold 与 7-bag 的定义。社区资料与本地规则表可能随版本变化；本实验台的计分与 attack 常量都明确写在 `lab/engine.js` 中，便于复核和修改。
+本地规则围绕现代俄罗斯方块的基础机制构建：SRS+、7-bag、Hold、三转角 T-Spin、T-Spin Mini、All-Mini、All-Mini+、All-Spin、Combo、B2B、Perfect Clear，以及 No Hold、Invisible 和垃圾行攻击。不同在线游戏的专用随机规则、蓄力方式和网络时序并不相同；本实验台只实现与搜索研究直接相关的确定性近似，所有计分与 attack 常量都明确写在 `lab/engine.js` 中，便于复核和修改。
 
 这个项目的用途是离线研究规则、搜索与评分函数。不要把它改接成针对真人的在线自动对局；真实线上游戏的自动落子通常违反服务条款，也会破坏其他玩家对局的公平性。

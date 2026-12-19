@@ -680,6 +680,8 @@ const DEFAULT_RULES = Object.freeze({
   invisible: false,
   invisiblePeriodMs: 5000,
   invisibleFlashMs: 500,
+  invisibleFadeMs: 140,
+  invisibleDimAlpha: 0.16,
   combo: true,
   b2b: true,
   perfectClear: true,
@@ -904,6 +906,14 @@ class SpinLabGame {
     rules.invisibleFlashMs = Number.isFinite(invisibleFlash)
       ? Math.max(0, Math.min(rules.invisiblePeriodMs, invisibleFlash))
       : 500;
+    const invisibleFade = Number(rules.invisibleFadeMs);
+    rules.invisibleFadeMs = Number.isFinite(invisibleFade)
+      ? Math.max(0, Math.min(rules.invisibleFlashMs / 2, invisibleFade))
+      : Math.min(140, rules.invisibleFlashMs / 2);
+    const invisibleDimAlpha = Number(rules.invisibleDimAlpha);
+    rules.invisibleDimAlpha = Number.isFinite(invisibleDimAlpha)
+      ? Math.max(0.04, Math.min(0.8, invisibleDimAlpha))
+      : 0.16;
     const seed = options.seed ?? this.seed ?? 1;
     const scenario = options.scenario ?? this.scenario ?? 'empty';
     const setup = (SCENARIOS[scenario] || SCENARIOS.empty)();
@@ -967,8 +977,27 @@ class SpinLabGame {
     const elapsedMs = Math.max(0, now - this.startedAt);
     const periodMs = this.rules.invisiblePeriodMs;
     const flashMs = this.rules.invisibleFlashMs;
+    const fadeMs = this.rules.invisibleFadeMs;
+    const hiddenAlpha = this.rules.invisibleDimAlpha;
     const phaseMs = elapsedMs % periodMs;
     const visible = !invisible || phaseMs < flashMs;
+    let observerAlpha = 1;
+    if (invisible) {
+      if (phaseMs < flashMs) {
+        const smooth = (t) => t * t * (3 - 2 * t);
+        if (fadeMs > 0 && phaseMs < fadeMs) {
+          observerAlpha =
+            hiddenAlpha + (1 - hiddenAlpha) * smooth(phaseMs / fadeMs);
+        } else if (fadeMs > 0 && phaseMs > flashMs - fadeMs) {
+          observerAlpha =
+            1 - (1 - hiddenAlpha) * smooth((phaseMs - (flashMs - fadeMs)) / fadeMs);
+        } else {
+          observerAlpha = 1;
+        }
+      } else {
+        observerAlpha = hiddenAlpha;
+      }
+    }
     return {
       invisible,
       visible,
@@ -976,6 +1005,9 @@ class SpinLabGame {
       phaseMs,
       periodMs,
       flashMs,
+      fadeMs,
+      hiddenAlpha,
+      observerAlpha,
       flashRemainingMs: invisible && visible ? Math.max(0, flashMs - phaseMs) : 0,
       nextFlashMs: invisible ? (visible ? periodMs : periodMs - phaseMs) : 0,
     };

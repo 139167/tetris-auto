@@ -250,12 +250,22 @@ describe('spin lab engine: game state and hold', () => {
     game.board[ROWS - 2] = 8;
     const start = game.startedAt;
 
+    const fadeStart = game.boardVisibility(start);
+    const fadeIn = game.boardVisibility(start + 100);
+    const bright = game.boardVisibility(start + 250);
+    const fadeOut = game.boardVisibility(start + 350);
+    assert.ok(Math.abs(fadeStart.observerAlpha - fadeStart.hiddenAlpha) < 1e-9);
+    assert.ok(fadeIn.observerAlpha > fadeStart.observerAlpha && fadeIn.observerAlpha < bright.observerAlpha);
+    assert.equal(bright.observerAlpha, 1);
+    assert.ok(fadeOut.observerAlpha < bright.observerAlpha && fadeOut.observerAlpha > fadeStart.observerAlpha);
     assert.equal(game.boardVisibility(start + 100).visible, true);
     const visible = game.visualBoard(start + 100);
     assert.equal(visible.includes(1), true);
     assert.equal(visible.includes(8), true);
 
-    assert.equal(game.boardVisibility(start + 1000).visible, false);
+    const hiddenVisibility = game.boardVisibility(start + 1000);
+    assert.equal(hiddenVisibility.visible, false);
+    assert.equal(hiddenVisibility.observerAlpha, hiddenVisibility.hiddenAlpha);
     const hidden = game.visualBoard(start + 1000);
     assert.equal(hidden.includes(1), false, 'regular blocks must be hidden');
     assert.equal(hidden.includes(8), true, 'garbage stays visible');

@@ -214,13 +214,18 @@ function drawBoard() {
     ctx.stroke();
   }
 
-  const visual = game.visualBoard();
+  const observerVisibility = game.rules.invisible ? game.boardVisibility() : null;
   for (let y = 0; y < ROWS; y += 1) {
     for (let x = 0; x < COLS; x += 1) {
-      const id = visual[y * COLS + x];
+      const id = game.board[y * COLS + x];
       if (!id) continue;
       const mx = x * CELL;
       const my = y * CELL;
+      const alpha =
+        observerVisibility && id >= 1 && id <= 7
+          ? observerVisibility.observerAlpha
+          : 1;
+      ctx.globalAlpha = alpha;
       ctx.fillStyle = COLORS[PIECE_BY_ID[id]] || COLORS.G;
       ctx.fillRect(mx + 1, my + 1, CELL - 2, CELL - 2);
       const grad = ctx.createLinearGradient(mx, my, mx, my + CELL);
@@ -231,6 +236,7 @@ function drawBoard() {
       ctx.fillRect(mx + 1, my + 1, CELL - 2, CELL - 2);
       ctx.fillStyle = 'rgba(255,255,255,.18)';
       ctx.fillRect(mx + 4, my + 4, CELL - 8, 2);
+      ctx.globalAlpha = 1;
     }
   }
 
@@ -284,7 +290,9 @@ function render() {
   const ruleLabels = [game.rules.spinRule];
   if (game.rules.noHold) ruleLabels.push('No Hold');
   if (game.rules.invisible) {
-    ruleLabels.push(visibility.visible ? 'Invisible · 显形' : 'Invisible · 记忆中');
+    ruleLabels.push(
+      `Invisible · 观察者 ${Math.round(visibility.observerAlpha * 100)}%`,
+    );
   }
   $('rules-label').textContent = ruleLabels.join(' · ');
 
