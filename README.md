@@ -1,212 +1,141 @@
-NEW NOTE: CURRENTLY FIXING-reliability issues with BLITZ, ~~trying to enable solving for Garbage lines in Quick Play.~~
-MILESTONE: SUCCESSFUL creation of MULTIPLAYER MOD!
-# tetris-auto
+# Spin Lab
 
-A vision-driven bot that plays web **Tetris** clients, solo and endlessly. It
-reads the playfield straight out of the page's WebGL canvas, plans a placement
-with a reachability search over the real rotation system, and plays it with
-synthetic key events — including T-spins and hold.
+一个在本机运行的现代俄罗斯方块研究项目，重点是规则模拟、spin 搭建、落点搜索和可视化实验。项目不需要连接任何在线游戏服务，浏览器部分只监听 `127.0.0.1` / `localhost`。
 
-> **Local spin research lab:** [`lab/README.md`](lab/README.md) contains a
-> separate, loopback-only simulator for studying spin construction and score
-> maximisation. It ships a single injected file,
-> [`dist/spin-lab-agent.js`](dist/spin-lab-agent.js) and a Tampermonkey /
-> Violentmonkey single-file build,
-> [`userscript/spin-lab.user.js`](userscript/spin-lab.user.js), deterministic seeds,
-> No Hold / Invisible / All-Mini / All-Spin mods, non-T spin pocket search,
-> a piece-stream shadow-board planner, variable mini-spin payouts, headless
-> benchmarks, delayed garbage/attack queues for Invisible play, a small weight
-> tuner and browser end-to-end tests. It
-> does not read remote clients, synthesize game input or connect to tetr.io.
+## 核心能力
 
-![The bot playing the bundled mock client](docs/demo.png)
+- **规则引擎**：10×20 棋盘、七种标准方块、7-bag、SRS+ 旋转与踢墙。
+- **Spin 判定**：T-Spin、T-Spin Mini、All-Mini、All-Mini+、All-Spin，以及非 T 方块的旋转可达封闭槽位。
+- **计分状态**：Single / Double / Triple / Tetris、T-Spin、Mini、All-Spin、Combo、B2B 与 Perfect Clear。
+- **Mod 支持**：No Hold、Invisible、可调 spin 判定规则。
+- **攻击模拟**：延迟生效的垃圾行队列、多空洞掩码、堆叠上移与 top-out。
+- **影子棋盘**：正常回合只依赖当前块、Next、Hold、规则状态和机器人自己的盘面记忆。
+- **前瞻规划**：确定性束搜索，可比较 1–3 块前瞻、Hold 分支、spin 槽位与即将到来的垃圾行。
+- **观察者画面**：Invisible 下机器人看不到被隐藏的普通块；人看到的画布保留完整棋盘，并用平滑渐变显示明暗状态。
+- **实验工具**：固定随机种子、可调速度、无头批量模拟、参数训练和浏览器端到端测试。
 
-Two ways to run it:
-
-| | what it is | when |
-| --- | --- | --- |
-| **Tampermonkey userscript** | the whole bot in one `.user.js`, running inside the page | normal use |
-| **Node / CDP driver** | the same vision + planner driven from outside the browser | scripting, calibration, headless |
-
-Both share the engine and the board reader; the userscript is the one that gets
-used.
-
-## What it does
-
-```
-read canvas ──► classify cells ──► find the piece ──► plan ──► send keys
-(readPixels)     solid / empty      ghost outline      BFS      rotate
-                 gravity check      → piece, rot, col  + SRS    move
-                                                             hard drop
-```
-
-* **Reading.** The playfield is a WebGL canvas. The page can re-obtain its context
-  (`canvas.getContext('webgl2')`) and read it with `gl.readPixels()` — but only
-  inside a `requestAnimationFrame` callback, because the drawing buffer is cleared
-  when the frame is composited.
-* **Classifying.** Every cell is solved against the palette with
-  `observed = α·colour + (1−α)·background`: settled blocks are α≈1, empty is α≈0,
-  no per-skin template needed.
-* **Gravity check.** A settled block always hangs off the floor through other
-  blocks, so any cell that is not reachable from the bottom row is a misread and
-  is thrown away. This killed the worst failure mode: the border bleeding into the
-  top row and reading as a full row.
-* **Finding the piece.** The landing silhouette is drawn as a *hollow outline*, so
-  centre sampling cannot see it; the bot counts bright pixels in a 1–4 px ring
-  inside each cell, which yields exactly four cells, and their **shape** identifies
-  the piece, rotation and column.
-* **Planning.** A breadth-first search over `(rotation, x, y)` using SRS kicks
-  (plain SRS for JLSTZ, the symmetric SRS+ table for I). Every reachable state also
-  contributes its hard-drop landing. Enumerating "drop it in each column" can only
-  produce flat drops — a T-spin double lives under an overhang and is only
-  reachable by rotating into it.
-* **Scoring.** Landing height, eroded piece cells, row/column transitions, holes,
-  wells, plus bumpiness. Spins are detected with the three-corner rule and
-  rewarded.
-* **Danger mode.** Above 10 rows a line clear is preferred; above 14 it is
-  mandatory unless nothing clears. Parking a tall stack and merely "not growing"
-  does not bring it down.
-* **Hold.** The slot is *tracked*, not read: the bot owns every swap, so the
-  contents are known exactly. It is seeded once per run, then the planner freely
-  chooses between the current piece and the held one.
-* **Playing.** Key presses are held 12 ms — a shorter tap can be coalesced away by
-  per-frame input processing, and a lost key is a piece in the wrong column. Plain
-  placements rotate then move; spins replay the planner's exact kick path so the
-  rotation is the last movement. The drop is only issued after a confirmation read
-  shows the planned rotation and column.
-
-## Userscript (Tampermonkey)
-
-`userscript/tetris-solo-bot.user.js` is the whole bot in one file: no Node, no
-CDP, no screenshots.
-
-![The userscript playing on the real client](docs/userscript-demo.png)
-
-**Install**
-
-1. Install [Tampermonkey](https://www.tampermonkey.net/) (or Violentmonkey).
-2. *Create a new script* → paste the contents of
-   [`userscript/tetris-solo-bot.user.js`](userscript/tetris-solo-bot.user.js) →
-   save.
-3. Open the game's site, log in, enter a solo mode (**an endless mode is the most
-   reliable**), and start playing.
-4. Click **apply visual settings** in the bot panel. It sets the client's own
-   sliders to a machine-readable state: board opacity 1, grid 0, ghost 1.
-   *Grid lines are as bright as the ghost outline, so they must be off.*
-5. Click **calibrate playfield** (F3) and drag a box around the 10×20 playfield.
-   It is stored in `localStorage`, so this is once per window size.
-6. Press **F2**.
-
-**Hotkeys** — `F2` start/stop, `F3` calibrate, `F4` reset statistics.
-
-**Panel** — status, pieces, lines, T-spins, stack/holes, hold, `orphan cells`
-(discarded misreads), `read / tick`, `piece → drop` latency, `board errors`.
-
-**Settings that matter**
-
-| setting | default | meaning |
-| --- | --- | --- |
-| `ghostMode` | `'outline'` | `'alpha'` if a client fills the ghost instead of outlining it |
-| `useHold` | `true` | tracked hold slot |
-| `dangerRows` | 10 / 14 | when a clear is preferred / mandatory |
-| `tickMs` | 16 | one frame |
-| `tapMs` | 12 | must stay above one frame |
-
-## Demos (node)
+## 快速启动
 
 ```bash
-node demo/server.js                       # GUI: opens http://127.0.0.1:7801
-node demo/terminal.js                     # terminal: all five scenarios
-node demo/terminal.js --scenario tspin    # just the T-spin slot
+cd /Users/mimiter/Desktop/Projects/tetris-auto
+node scripts/build-spin-lab.mjs
+LAB_NO_OPEN=1 node lab/server.js --port 7810
 ```
 
-![GUI demo](docs/demo-gui.png)
+打开本地实验台：
 
-Five scenarios: empty board, T-spin slot, garbage + well, tall jagged stack,
-three wells. Both demos import `demo/engine.js`, generated by
-`node scripts/build-demo.mjs` from the `#region engine` block of the userscript —
-the demos run the shipped planner, not a copy of it.
-
-## Node driver (optional)
-
-Useful for calibration and for running without a browser in the loop.
-
-```bash
-pnpm install
-node src/index.js selfcheck                    # vision + AI, no browser
-node src/index.js play --games 3               # plays the bundled mock client
-node src/index.js play --target tetris         # drives a real browser profile
-node src/index.js probe --target tetris        # dumps canvases + a screenshot
+```text
+http://127.0.0.1:7810
 ```
 
-`config/local.json` (gitignored) is deep-merged over [`src/config.js`](src/config.js);
-[`config/example.json`](config/example.json) is a ready-to-edit starting point
-with the measured playfield box and palette.
+页面提供四种启动方式：
 
-## Scope and fair play
+1. 点击页面里的“注入本地 JS”。
+2. 在 Tampermonkey / Violentmonkey 中导入单文件 userscript，访问本地实验台后自动挂载。
+3. 用 `npm run lab:sim` 或 `node lab/sim.js` 在终端运行无头实验。
+4. 用 `window.__spinLab` 与 `window.__spinLabAgent` 从控制台控制实验。
 
-This project automates **solo / offline practice**: endless mode, line races, or
-a room on a server you run. It deliberately does **not** implement online
-matchmaking, auto-queueing for opponents, or anything that would pit the bot
-against people who did not agree to play a bot.
+## 单文件产物
 
-Ranked games against a bot are cheating for the humans on the other side, it is
-against the rules, and the account doing it gets banned. If you want
-bot-vs-human multiplayer, run a private server and play with friends who know
-what they are facing.
+构建命令会同时生成两个自包含脚本：
 
-Even in solo mode, automation may violate the site's terms of service. Use an
-account you can afford to lose.
-
-## Layout
-
-| file | role |
+| 文件 | 用途 |
 | --- | --- |
-| `userscript/tetris-solo-bot.user.js` | the shipped bot: reader, planner, input, UI |
-| `demo/engine.js` | engine extracted from the userscript (generated) |
-| `demo/terminal.js`, `demo/server.js` + `demo/page.html` | demos |
-| `src/vision.js`, `src/state.js` | screenshot reader (Node path) |
-| `src/ai.js` | the Node-side planner |
-| `src/bot.js`, `src/controller.js` | tick loop and CDP input |
-| `src/targets/` | adapters (`mock`, `tetris`) |
-| `mock/` | a small playable client used by the end-to-end test |
-| `scripts/simulate.js` | headless simulation of the engine |
-| `scripts/e2e.js` | browser end-to-end test |
+| [`dist/spin-lab-agent.js`](dist/spin-lab-agent.js) | 经典脚本，可在本地实验页注入或由页面按钮加载 |
+| [`userscript/spin-lab.user.js`](userscript/spin-lab.user.js) | 带 userscript 元数据的单文件版本，可导入脚本管理器 |
 
-## Verified
+两个文件都只匹配本地回环地址；运行时还会再次检查 hostname。它们不包含网络请求、在线客户端读取或输入合成代码。
 
-* `npm test` — 45 tests (engine loaded in a VM, spin detection, placement
-  legality, planner speed, vision on synthetic frames).
-* `node scripts/simulate.js 2000` — 2000 pieces: **0 top-outs**, 0.40 lines/piece,
-  max height 9, max 4 holes, ~1.1 ms per plan.
-* Live userscript run (45 s): 169 pieces, 66 lines, **height 1–7 the whole way,
-  zero holes**, 6 spins, 25 holds; `read 8–20 ms`, `tick 12–16 ms`,
-  `piece → drop 100–150 ms`.
+重新构建：
 
-## Limits
+```bash
+node scripts/build-spin-lab.mjs
+```
 
-* Solo only; results screens are not automated, so endless mode is the natural
-  fit.
-* The ghost must be visible — it is how the piece is identified.
-* Non-default skins need palette/threshold tuning (`probe`, `selfcheck`).
-* The planner is 1-ply (no next-queue lookahead yet), so line efficiency sits
-  around 0.4–0.5 per piece; the danger mode is what keeps that sustainable.
-* 180° rotations are not implemented.
+## 实验台操作
 
-## 中文说明
+- **场景**：空棋盘、T-Spin Double、独立 T-Spin Mini、S 形 All-Spin 槽、Combo 井、崎岖残局。
+- **速度**：目标间隔为 0.5–30 块/秒，实际速度受当前规划耗时影响。
+- **策略**：平衡、刷分、生存、All-Mini+、All-Spin、奇形 Spin。
+- **前瞻**：1–3 块；默认 2 块。
+- **Spin 判定**：`standard`、`all-mini`、`all-mini-plus`、`all-spin`。
+- **No Hold**：从合法性枚举和搜索树中移除全部 Hold 动作。
+- **Invisible**：机器人输入使用隐藏普通块后的可见棋盘与自身记忆；人看到的画布显示完整棋盘，普通块按周期平滑变暗和变亮，垃圾块保持正常亮度。
+- **模拟攻击**：选择 1–8 行与延迟，在本地生成对手攻击，观察垃圾行进入后的规划。
 
-这是一个"看屏幕 → 想落点 → 按键盘"的网页俄罗斯方块自动机，也能跑单机无限模式。
+更详细的规则、API、攻击队列、影子棋盘和测试说明见 [`lab/README.md`](lab/README.md)。
 
-两种用法：**篡改猴脚本**（`userscript/tetris-solo-bot.user.js`，装好即用）或
-**Node 驱动**（`node src/index.js play --target tetris`）。
+## 无头模拟与训练
 
-* 从 WebGL 画布 `readPixels` 读棋盘，按 `观测 = α·方块色 + (1−α)·背景` 分格
-* 落点用 **BFS + SRS 踢墙**搜索，所以 T-spin 这类"转进去才有的位置"也能找到
-* 危险模式：堆到 10 行优先消行，14 行以上必须消行
-* hold 槽位靠**跟踪**而不是读屏，一局可用 20+ 次
-* 面板上的 `read / tick`、`piece → drop` 直接显示延迟
+运行固定种子的单局：
 
-演示：`node demo/server.js`（图形界面）或 `node demo/terminal.js`（终端）。
+```bash
+node lab/sim.js --pieces 1000 --seed 7 --profile balanced --depth 2
+```
 
-**范围**：只做单机/练习，不做排位匹配、不自动排对手。拿 bot 打真人属于作弊，
-违反规则也会封号；想联机就自己搭服务器、和知情的朋友玩。
+比较固定种子批次：
+
+```bash
+node lab/sim.js --batch 5 --pieces 500 --seed 100 --profile score --depth 2
+node lab/sim.js --batch 5 --pieces 500 --seed 100 --profile balanced --depth 1
+```
+
+组合 mod：
+
+```bash
+node lab/sim.js \
+  --pieces 200 --seed 3 \
+  --profile weird --spin-rule all-spin \
+  --no-hold --invisible
+```
+
+载入已训练权重：
+
+```bash
+node lab/sim.js --pieces 1000 --seed 7 --weights lab/trained-weights.json
+```
+
+运行小型参数搜索：
+
+```bash
+node lab/train.js \
+  --trials 8 --games 2 --pieces 500 --depth 2 \
+  --seed 2026 --out lab/trained-weights.json
+```
+
+## 目录结构
+
+| 路径 | 作用 |
+| --- | --- |
+| [`lab/engine.js`](lab/engine.js) | 规则、旋转、spin 判定、计分、mod、垃圾行与观察者可见性 |
+| [`lab/planner.js`](lab/planner.js) | 前瞻搜索、槽位评估、影子棋盘与垃圾行前瞻 |
+| [`lab/agent-main.js`](lab/agent-main.js) | 浏览器 agent 控制面板与 API 注册 |
+| [`lab/public/`](lab/public/) | 本地实验台页面与画布渲染 |
+| [`lab/server.js`](lab/server.js) | 仅绑定回环地址的静态服务器 |
+| [`lab/sim.js`](lab/sim.js) | 无头模拟与批量统计 |
+| [`lab/train.js`](lab/train.js) | 确定性参数搜索 |
+| [`lab/e2e.js`](lab/e2e.js) | 本机 Chromium 端到端测试 |
+| [`scripts/build-spin-lab.mjs`](scripts/build-spin-lab.mjs) | 单文件构建脚本 |
+| [`test/lab-*.test.js`](test/) | 规则、规划器、mod、垃圾行和构建产物测试 |
+| [`lab/screenshots/`](lab/screenshots/) | 本地实验台截图 |
+
+## 验证
+
+```bash
+npm test
+npm run lab:e2e
+```
+
+当前测试覆盖：
+
+- SRS+ 可达落点与旋转进入的槽位。
+- T-Spin、Mini、All-Mini、All-Mini+、All-Spin 与奇形方块 spin。
+- 不同消行数的 Mini / 完整 spin 分值与 attack。
+- No Hold、Invisible 的可见棋盘与观察者画面。
+- 影子棋盘的独立维护、错误棋盘隔离与重复规划幂等性。
+- 延迟攻击、多空洞垃圾行、堆叠上移、top-out 和影子棋盘事件同步。
+- 本地 userscript 的元数据、回环限制与自动挂载。
+
+## 范围
+
+本项目用于离线规则研究、搜索算法实验和本地可视化。它不连接在线游戏，不读取第三方客户端状态，也不合成在线游戏输入。即使某些流程只影响单人模式或只使用临时身份，在线客户端自动操作仍不属于当前实现范围。
