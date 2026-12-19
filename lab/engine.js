@@ -180,6 +180,49 @@ export function place(board, cells, x, y, id, cols = COLS, rows = ROWS) {
   return { board: next, cleared, eroded, clearedRows };
 }
 
+export function garbageMaskFromHoles(holes) {
+  let mask = 0;
+  for (const x of holes) {
+    if (Number.isInteger(x) && x >= 0 && x < COLS) mask |= 1 << x;
+  }
+  return mask & ((1 << COLS) - 1);
+}
+
+/**
+ * Push the existing stack upward by `holeMasks.length` rows and insert garbage
+ * (piece id 8) along the bottom. A set bit in a mask is an empty hole; every
+ * other column in that garbage row is filled. `overflow` reports blocks pushed
+ * above the visible 20-row playfield.
+ */
+export function insertGarbageRows(board, holeMasks = []) {
+  const rows = Math.max(0, Math.min(ROWS, holeMasks.length));
+  if (!rows) return { board: cloneBoard(board), overflow: false, rows: 0 };
+  const next = emptyBoard();
+  let overflow = false;
+  for (let y = 0; y < ROWS; y += 1) {
+    const nextY = y - rows;
+    for (let x = 0; x < COLS; x += 1) {
+      const value = board[y * COLS + x];
+      if (!value) continue;
+      if (nextY < 0) {
+        overflow = true;
+      } else {
+        next[nextY * COLS + x] = value;
+      }
+    }
+  }
+
+  const columnMask = (1 << COLS) - 1;
+  for (let i = 0; i < rows; i += 1) {
+    const y = ROWS - rows + i;
+    const holes = Number(holeMasks[i]) & columnMask;
+    for (let x = 0; x < COLS; x += 1) {
+      if ((holes & (1 << x)) === 0) next[y * COLS + x] = 8;
+    }
+  }
+  return { board: next, overflow, rows };
+}
+
 export function boardIsEmpty(board) {
   for (let i = 0; i < board.length; i += 1) if (board[i]) return false;
   return true;
@@ -866,6 +909,13 @@ export class SpinLabGame {
     this.perfectClears = 0;
     this.topOuts = 0;
     this.gameOver = false;
+    this.topOutReason = null;
+    this.garbageQueue = [];
+    this.activatedGarbage = [];
+    this.garbageEventCounter = 0;
+    this.garbageRevision = 0;
+    this.garbageLinesReceived = 0;
+    this.garbageRandom = mulberry32((Number(seed) ^ 0x9e3779b9) >>> 0);
     this.lastClear = null;
     this.history = [];
     this.startedAt = performance.now();
@@ -935,6 +985,18 @@ export class SpinLabGame {
       lines: this.lines,
       score: this.score,
       attack: this.attack,
+      garbageQueue: this.garbageQueue.map((entry) => ({
+        ...entry,
+        holeMasks: entry.holeMasks.slice(),
+      })),
+      garbageEvents: this.activatedGarbage.map((entry) => ({
+        ...entry,
+        holeMasks: entry.holeMasks.slice(),
+      })),
+      garbageRevision: this.garbageRevision,
+      garbagePendingLines: this.garbageQueue.reduce((sum, entry) => sum + entry.lines, 0),
+      garbageReceived: this.garbageLinesReceived,
+      topOutReason: this.topOutReason,
       rules: { ...this.rules },
       gameOver: this.gameOver,
       seed: this.seed,
@@ -989,7 +1051,92 @@ export class SpinLabGame {
     if (!this.rules.noHold && !current.length && this.hold && this.hold !== this.queue[0]) {
       held = placements(this.board, this.hold, spinOptions);
     }
-    if (!current.length && !held.length) this.gameOver = true;
+    if (!current.length && !held.length) {
+      this.gameOver = true;
+      if (!this.topOutReason) this.topOutReason = 'block-out';
+    }
+  }
+
+  /**
+   * Queue a local opponent attack. `delayPieces` is measured in future locks and
+   * a value of 0 or 1 both take effect after the next piece locks. Supplying
+   * holeMasks gives exact garbage rows; otherwise holes are generated
+   * deterministically from a garbage-only PRNG stream.
+   */
+  scheduleGarbage(lines = 1, options = {}) {
+    if (this.gameOver) return [];
+    const count = Math.max(1, Math.min(ROWS, Math.floor(Number(lines) || 1)));
+    const delayPieces = Math.max(0, Math.min(20, Math.floor(Number(options.delayPieces ?? 1))));
+    const holesPerLine = Math.max(
+      1,
+      Math.min(COLS - 1, Math.floor(Number(options.holesPerLine ?? 1))),
+    );
+    const supplied = Array.isArray(options.holeMasks) ? options.holeMasks : [];
+    const holeMasks = [];
+    for (let i = 0; i < count; i += 1) {
+      if (supplied[i] !== undefined) {
+        holeMasks.push(Number(supplied[i]) & ((1 << COLS) - 1));
+        continue;
+      }
+      let mask = 0;
+      while (this._bitCount(mask) < holesPerLine) {
+        mask |= 1 << Math.floor(this.garbageRandom() * COLS);
+      }
+      holeMasks.push(mask);
+    }
+    const entry = {
+      id: ++this.garbageEventCounter,
+      lines: count,
+      holeMasks,
+      delayPieces,
+      dueAtPiece: this.pieces + Math.max(1, delayPieces),
+      source: options.source || 'local-demo',
+      state: 'pending',
+    };
+    this.garbageQueue.push(entry);
+    return [{ ...entry, holeMasks: holeMasks.slice() }];
+  }
+
+  _bitCount(value) {
+    let n = value >>> 0;
+    let count = 0;
+    while (n) {
+      n &= n - 1;
+      count += 1;
+    }
+    return count;
+  }
+
+  _activateDueGarbage() {
+    const due = [];
+    const pending = [];
+    for (const entry of this.garbageQueue) {
+      if (entry.dueAtPiece <= this.pieces) due.push(entry);
+      else pending.push(entry);
+    }
+    this.garbageQueue = pending;
+    const applied = [];
+    for (const entry of due) {
+      const inserted = insertGarbageRows(this.board, entry.holeMasks);
+      this.board = inserted.board;
+      if (inserted.overflow) {
+        this.gameOver = true;
+        this.topOutReason = 'garbage';
+        this.topOuts += 1;
+      }
+      const active = {
+        ...entry,
+        holeMasks: entry.holeMasks.slice(),
+        state: 'active',
+        appliedAtPiece: this.pieces,
+        overflow: inserted.overflow,
+      };
+      this.activatedGarbage.push(active);
+      this.garbageLinesReceived += entry.lines;
+      applied.push({ ...active, holeMasks: active.holeMasks.slice() });
+    }
+    this.garbageRevision = this.activatedGarbage.length;
+    return applied;
   }
 
   apply(action) {
@@ -1043,8 +1190,15 @@ export class SpinLabGame {
     this.history.push({ piece: played, points: scored.points, lines: result.cleared, spin: chosen.spin?.kind || null });
     if (this.history.length > 100) this.history.shift();
 
+    const garbageApplied = this._activateDueGarbage();
     this._fillQueue(7);
-    this._refreshGameOver();
-    return { ...scored, placement: chosen, gameOver: this.gameOver };
+    if (!this.gameOver) this._refreshGameOver();
+    return {
+      ...scored,
+      placement: chosen,
+      garbageApplied,
+      gameOver: this.gameOver,
+      topOutReason: this.topOutReason,
+    };
   }
 }

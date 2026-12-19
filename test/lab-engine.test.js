@@ -9,6 +9,8 @@ import {
   SpinLabGame,
   detectSpin,
   emptyBoard,
+  garbageMaskFromHoles,
+  insertGarbageRows,
   placements,
   scorePlacement,
   tSpinInfo,
@@ -161,6 +163,28 @@ describe('spin lab engine: scoring state', () => {
     assert.equal(normal.perfectClear, false);
     assert.equal(normal.points, 800);
   });
+
+  it('varies mini-spin score and attack with the number of cleared lines', () => {
+    const board = emptyBoard();
+    board[0] = 8; // non-empty result so Perfect Clear does not affect the table
+    const score = (cleared, spin) =>
+      scorePlacement({ combo: -1, b2b: 0 }, { cleared, board }, spin, DEFAULT_RULES);
+
+    const miniSingle = score(1, { kind: 'tspin-mini', full: false });
+    const miniDouble = score(2, { kind: 'tspin-mini', full: false });
+    const allMiniDouble = score(2, { kind: 'all-spin-mini', full: false });
+    const fullDouble = score(2, { kind: 'all-spin', full: true });
+
+    assert.equal(miniSingle.points, 200);
+    assert.equal(miniSingle.attack, 1);
+    assert.equal(miniDouble.points, 400);
+    assert.equal(miniDouble.attack, 2);
+    assert.equal(allMiniDouble.points, 400);
+    assert.equal(fullDouble.points, 1200);
+    assert.equal(fullDouble.attack, 4);
+    assert.ok(miniDouble.points > miniSingle.points);
+    assert.ok(fullDouble.points > allMiniDouble.points);
+  });
 });
 
 describe('spin lab engine: game state and hold', () => {
@@ -238,5 +262,72 @@ describe('spin lab engine: game state and hold', () => {
     assert.equal(game.board.includes(1), true, 'planner memory keeps the true board');
     assert.equal(game.observe(start + 1000).board.includes(1), true);
     assert.equal(game.observe(start + 1000).visualBoard.includes(1), false);
+  });
+});
+
+describe('spin lab engine: incoming garbage and attacks', () => {
+  it('inserts garbage rows at the bottom while pushing the stack upward', () => {
+    const board = emptyBoard();
+    board[(ROWS - 1) * COLS + 2] = 1;
+    const masks = [garbageMaskFromHoles([2]), garbageMaskFromHoles([7])];
+    const inserted = insertGarbageRows(board, masks);
+    assert.equal(inserted.overflow, false);
+    assert.equal(inserted.board[(ROWS - 3) * COLS + 2], 1);
+    for (let y = ROWS - 2; y < ROWS; y += 1) {
+      const hole = y === ROWS - 2 ? 2 : 7;
+      for (let x = 0; x < COLS; x += 1) {
+        assert.equal(inserted.board[y * COLS + x], x === hole ? 0 : 8);
+      }
+    }
+
+    const high = emptyBoard();
+    high[1] = 1;
+    assert.equal(insertGarbageRows(high, [garbageMaskFromHoles([0])]).overflow, true);
+  });
+
+  it('queues an attack, shows pending lines, and activates it after the delayed lock', () => {
+    const game = new SpinLabGame({ seed: 1 });
+    const masks = [garbageMaskFromHoles([2]), garbageMaskFromHoles([7])];
+    game.scheduleGarbage(2, { delayPieces: 1, holeMasks: masks, source: 'test' });
+    let observation = game.observe();
+    assert.equal(observation.garbagePendingLines, 2);
+    assert.equal(observation.garbageReceived, 0);
+    assert.equal(observation.garbageQueue[0].state, 'pending');
+
+    const result = game.apply(game.legalActions()[0]);
+    assert.equal(result.garbageApplied.length, 1);
+    assert.equal(result.garbageApplied[0].appliedAtPiece, 1);
+    observation = game.observe();
+    assert.equal(observation.garbagePendingLines, 0);
+    assert.equal(observation.garbageReceived, 2);
+    assert.equal(observation.garbageRevision, 1);
+    assert.deepEqual(observation.garbageEvents.at(-1).holeMasks, masks);
+    assert.equal(game.board[(ROWS - 2) * COLS + 2], 0);
+    assert.equal(game.board[(ROWS - 1) * COLS + 7], 0);
+    assert.equal(game.board[(ROWS - 2) * COLS + 0], 8);
+  });
+
+  it('generates identical garbage masks for the same seed without disturbing the piece bag', () => {
+    const a = new SpinLabGame({ seed: 501 });
+    const b = new SpinLabGame({ seed: 501 });
+    a.scheduleGarbage(4, { delayPieces: 2 });
+    b.scheduleGarbage(4, { delayPieces: 2 });
+    assert.deepEqual(a.observe().garbageQueue[0].holeMasks, b.observe().garbageQueue[0].holeMasks);
+    assert.deepEqual(a.queue.slice(), b.queue.slice());
+  });
+
+  it('keeps newly inserted garbage visible during the hidden Invisible phase', () => {
+    const game = new SpinLabGame({ seed: 7, rules: { invisible: true } });
+    game.scheduleGarbage(1, {
+      delayPieces: 1,
+      holeMasks: [garbageMaskFromHoles([3])],
+    });
+    game.apply(game.legalActions()[0]);
+    const hidden = game.visualBoard(game.startedAt + 1000);
+    const bottom = ROWS - 1;
+    assert.equal(hidden[bottom * COLS + 3], 0);
+    assert.equal(hidden[bottom * COLS + 0], 8);
+    assert.equal(hidden.includes(8), true);
+    assert.equal(game.board.includes(8), true);
   });
 });
