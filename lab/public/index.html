@@ -264,6 +264,35 @@
         </div>
 
         <div class="card">
+          <h2>模拟对手攻击</h2>
+          <div class="control-row">
+            <label class="field">垃圾行数
+              <select id="attack-lines">
+                <option value="1">1 行</option>
+                <option value="2" selected>2 行</option>
+                <option value="3">3 行</option>
+                <option value="4">4 行</option>
+                <option value="6">6 行</option>
+                <option value="8">8 行</option>
+              </select>
+            </label>
+            <label class="field">生效时间
+              <select id="attack-delay">
+                <option value="1" selected>下一块锁定后</option>
+                <option value="2">2 块后</option>
+                <option value="3">3 块后</option>
+              </select>
+            </label>
+          </div>
+          <div class="control-row" style="margin-top: 10px">
+            <button id="send-attack">发送本地攻击</button>
+            <span class="muted">待生效 <b id="garbage-pending">0</b> 行</span>
+            <span class="muted">已进入 <b id="garbage-received">0</b> 行</span>
+          </div>
+          <p class="hint">这是本地模拟的对手攻击。攻击在方块锁定后从底部进入；Invisible 下垃圾块仍可见，机器人会把新垃圾行同步进影子棋盘。</p>
+        </div>
+
+        <div class="card">
           <h2>本地 Agent</h2>
           <div class="driver-line"><span>driver</span><b id="driver-name">未注入</b></div>
           <div class="driver-detail" id="driver-detail">尚未注入本地 agent</div>

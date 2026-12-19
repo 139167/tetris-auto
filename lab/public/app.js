@@ -272,6 +272,10 @@ function render() {
   $('max-b2b').textContent = String(game.maxB2B);
   $('perfect-clears').textContent = String(game.perfectClears);
   $('attack').textContent = String(game.attack);
+  $('garbage-pending').textContent = String(
+    game.garbageQueue.reduce((sum, entry) => sum + entry.lines, 0),
+  );
+  $('garbage-received').textContent = String(game.garbageLinesReceived);
   $('stack').textContent = `${metrics.height} / ${metrics.holes}`;
   $('lpp').textContent = (game.lines / Math.max(1, game.pieces)).toFixed(2);
   $('spp').textContent = (game.score / Math.max(1, game.pieces)).toFixed(1);
@@ -368,6 +372,19 @@ function setDriver(next, meta = {}) {
   return api;
 }
 
+function sendAttack(lines = Number($('attack-lines').value), options = {}) {
+  if (!game || game.gameOver) return [];
+  const delayPieces =
+    options.delayPieces ?? Number($('attack-delay').value);
+  const scheduled = game.scheduleGarbage(lines, {
+    source: 'local-ui',
+    ...options,
+    delayPieces,
+  });
+  render();
+  return scheduled;
+}
+
 function injectLocalAgent() {
   if (window.__spinLabAgent) return Promise.resolve(window.__spinLabAgent);
   return new Promise((resolve, reject) => {
@@ -404,6 +421,9 @@ const api = {
         maxCombo: game.maxCombo,
         maxB2B: game.maxB2B,
         attack: game.attack,
+        garbagePending: game.garbageQueue.reduce((sum, entry) => sum + entry.lines, 0),
+        garbageReceived: game.garbageLinesReceived,
+        garbageRevision: game.garbageRevision,
       },
       speed,
       running,
@@ -415,6 +435,7 @@ const api = {
   setRunning,
   step: stepOnce,
   setDriver,
+  sendAttack,
   setRules(rules = {}) {
     return resetGame({ rules });
   },
@@ -441,6 +462,9 @@ $('seed').addEventListener('change', () => {
   setRunning(false);
 });
 $('speed').addEventListener('input', (event) => setSpeed(event.target.value));
+$('send-attack').addEventListener('click', () => {
+  sendAttack();
+});
 $('load-agent').addEventListener('click', () => {
   injectLocalAgent().catch(() => {});
 });

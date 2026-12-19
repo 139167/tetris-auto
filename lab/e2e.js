@@ -72,6 +72,16 @@ async function main() {
     assert.equal(snapshot.stats.pieces >= 20, true);
     assert.equal(snapshot.stats.lines > 0, true, 'agent should clear lines during a 20-piece run');
     assert.equal(snapshot.stats.score > 0, true, 'agent should earn score during a 20-piece run');
+    const shadowMatches = await page.evaluate(() => {
+      const shadow = window.__spinLabAgent.inspectShadow();
+      const actual = window.__spinLab.getSnapshot().board;
+      return (
+        !!shadow &&
+        shadow.board.length === actual.length &&
+        shadow.board.every((value, index) => value === actual[index])
+      );
+    });
+    assert.equal(shadowMatches, true, 'agent shadow board must match the simulated board');
 
     const firstPieces = snapshot.stats.pieces;
     await page.evaluate(() => {
@@ -135,6 +145,64 @@ async function main() {
     assert.match(modView.rulesLabel, /Invisible/);
     assert.match(modView.rulesLabel, /记忆中/);
 
+    // Queue a delayed two-row attack while Invisible + No Hold are active.
+    // The planner must include it in lookahead, the engine inserts it after the
+    // lock, and the shadow board must absorb the committed garbage event.
+    const attackMasks = [
+      (1 << 0) | (1 << 3) | (1 << 6),
+      (1 << 1) | (1 << 4) | (1 << 8),
+    ];
+    await page.evaluate((masks) => {
+      window.__spinLab.sendAttack(2, { delayPieces: 1, holeMasks: masks });
+      window.__spinAttackTarget = window.__spinLab.getSnapshot().stats.pieces + 3;
+      window.__spinLab.setRunning(true);
+    }, attackMasks);
+    await waitFor(
+      page,
+      () => window.__spinLab.getSnapshot().stats.pieces >= window.__spinAttackTarget,
+      20000,
+    );
+    await page.evaluate(() => window.__spinLab.setRunning(false));
+    await page.waitForTimeout(650);
+    const attackView = await page.evaluate(() => {
+      const current = window.__spinLab.getSnapshot();
+      const shadow = window.__spinLabAgent.inspectShadow();
+      const actual = Array.from(current.board);
+      const visual = Array.from(current.visualBoard);
+      return {
+        pending: current.stats.garbagePending,
+        received: current.stats.garbageReceived,
+        revision: current.garbageRevision,
+        shadowLastGarbageId: shadow.lastGarbageId,
+        shadowMatches:
+          shadow.board.length === actual.length &&
+          shadow.board.every((value, index) => value === actual[index]),
+        visualGarbage: visual.filter((value) => value === 8).length,
+        memoryGarbage: actual.filter((value) => value === 8).length,
+        row18: {
+          holes: [0, 3, 6].every((x) => actual[18 * 10 + x] === 0),
+          filled: [1, 2, 4, 5, 7, 8, 9].every((x) => actual[18 * 10 + x] === 8),
+        },
+        row19: {
+          holes: [1, 4, 8].every((x) => actual[19 * 10 + x] === 0),
+          filled: [0, 2, 3, 5, 6, 7, 9].every((x) => actual[19 * 10 + x] === 8),
+        },
+        visibility: current.visibility,
+      };
+    });
+    assert.equal(attackView.pending, 0);
+    assert.equal(attackView.received, 2);
+    assert.equal(attackView.revision >= 1, true);
+    assert.equal(attackView.shadowLastGarbageId, attackView.revision);
+    assert.equal(attackView.shadowMatches, true);
+    assert.equal(attackView.visualGarbage >= 14, true);
+    assert.equal(attackView.memoryGarbage, attackView.visualGarbage);
+    assert.equal(attackView.row18.holes, true);
+    assert.equal(attackView.row18.filled, true);
+    assert.equal(attackView.row19.holes, true);
+    assert.equal(attackView.row19.filled, true);
+    assert.equal(attackView.visibility.visible, false);
+
     // Load the built single-file userscript into a fresh loopback page. It must
     // attach itself automatically, without using the page's inject button.
     const userscriptPage = await browser.newPage({ viewport: { width: 1380, height: 980 } });
@@ -174,7 +242,9 @@ async function main() {
           url,
           firstRunTsdScore: 1200,
           normalRun: snapshot.stats,
+          shadowBoardMatches: shadowMatches,
           modRun: modView,
+          attackRun: attackView,
           userscript: {
             autoAttached: true,
             firstRunScore: userscriptSnapshot.stats.score,
