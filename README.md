@@ -14,6 +14,26 @@
 - **观察者画面**：Invisible 下机器人看不到被隐藏的普通块；人看到的画布保留完整棋盘，并用平滑渐变显示明暗状态。
 - **实验工具**：固定随机种子、可调速度、无头批量模拟、参数训练和浏览器端到端测试。
 
+## 在线 userscript：Spin Lab 引擎接进真实客户端
+
+`userscript/tetris-spin-bot.user.js` 是把本仓库的 Spin Lab 引擎 + 规划器接到真实网页客户端上的篡改猴脚本（`@match https://tetr.io/*`）。
+
+```bash
+node scripts/build-spin-bot.mjs     # 重新生成 userscript（engine + planner + online-bot）
+```
+
+面板里可以选：
+
+- **策略**：平衡 / 刷分 / 生存 / All-Mini+ / All-Spin / weird 等 profile
+- **前瞻深度**：1–3 块
+- **Spin 判定**：standard / all-mini / all-mini-plus / all-spin
+- **Mods**：No Hold、Invisible（可以叠加，即复合 mod）
+- **速度**：目标块/分钟（0 = 不限）
+
+以及 F2 开始/停止、F3 框选棋盘、apply visual settings（棋盘不透明度 1、网格 0、ghost 1）。脚本会从画布读棋盘，从右侧 NEXT 预览列按颜色分带读队列，然后把 `chooseMove()` 的落点和路径翻译成按键。Hold 槽位由脚本自己跟踪。
+
+安装：篡改猴 → 添加新脚本 → 粘贴 `userscript/tetris-spin-bot.user.js` → 保存。
+
 ## 快速启动
 
 ```bash

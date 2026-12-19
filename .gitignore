@@ -5,3 +5,5 @@ out/
 *.log
 .DS_Store
 config/local.json
+
+.pw-browsers/
